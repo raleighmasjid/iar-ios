@@ -574,7 +574,8 @@ extension FridayPrayer {
         [
             {
               "title": "How Can I Help to Convey the Message of Islam Lorem Ipsum Dolor Sit Amet How Can I Help to Convey the Message of Islam Lorem Ipsum Dolor Sit Amet",
-              "shift": "1st Shift",
+              "campus": "atwater",
+              "shift_name": "1st Shift",
               "time": "11:30",
               "speaker": "Imam Mohamed Badawy Ibn Rasheed Ibn Fadlan Ibn Ahmed",
               "description": "Religious Specialist - Imam at Islamic Association of Raleigh",
@@ -582,7 +583,8 @@ extension FridayPrayer {
             },
             {
               "title": "Da`wah: An Important Duty in Islam",
-              "shift": "2nd Shift",
+              "campus": "atwater",
+              "shift_name": "2nd Shift",
               "time": "1:00",
               "speaker": "Fiaz Fareed",
               "description": "Chairman of Outreach & Da'wah at IAR",
@@ -590,7 +592,8 @@ extension FridayPrayer {
             },
             {
               "title": "Islam: What the World Needs",
-              "shift": "3rd Shift",
+              "campus": "atwater",
+              "shift_name": "3rd Shift",
               "time": "2:15",
               "speaker": "Mohammed Hannini",
               "description": "Islamic Sciences Instructor",
@@ -598,7 +601,8 @@ extension FridayPrayer {
             },
             {
               "title": "Just an announcement",
-              "shift": "",
+              "campus": "atwater",
+              "shift_name": "",
               "time": "",
               "speaker": "",
               "description": "",

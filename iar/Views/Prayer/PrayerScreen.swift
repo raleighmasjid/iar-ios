@@ -87,7 +87,7 @@ struct PrayerScreen: View {
         Image(.prayerHeader)
             .resizable()
             .aspectRatio(contentMode: .fill)
-            .frame(height: min(UIApplication.shared.statusBarHeight, 30), alignment: .top)
+            .frame(height: min(contentArea.minY, 30), alignment: .top)
             .clipped()
             .allowsHitTesting(false)
             .ignoresSafeArea(edges: .top)
