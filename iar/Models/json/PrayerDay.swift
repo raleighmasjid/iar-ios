@@ -15,7 +15,7 @@ struct PrayerDay: Codable, Equatable, Hashable {
     
     func currentPrayer(at time: Date = Date()) -> Prayer? {
         if adhan.isha <= time {
-            if Calendar.current.isDate(adhan.isha, inSameDayAs: time) {
+            if Calendar.zonedCalendar.isDate(adhan.isha, inSameDayAs: time) {
                 return .isha
             } else {
                 return nil
@@ -85,7 +85,7 @@ struct PrayerDay: Codable, Equatable, Hashable {
     
     static func upcomingPrayer(prayerDays: [PrayerDay], time: Date = Date()) -> PrayerTime? {
         let times = prayerDays.flatMap { $0.prayerTimes }.sorted(comparingKeyPath: \.adhan)
-        return times.first(where: { $0.adhan >= time })
+        return times.first(where: { $0.adhan > time })
     }
 }
 

@@ -15,6 +15,8 @@ import WidgetKit
 class PrayerTimesViewModel: ObservableObject {
     @Published var upcoming: PrayerTime?
     @Published var fridaySchedule: [FridayPrayer] = []
+    @Published var notificationsDenied = false
+    @Published var notificationsFailed = false
     @Published var error = false
     @Published var loading = false
     @Published var prayerDays: [PrayerDay] = []
@@ -24,12 +26,9 @@ class PrayerTimesViewModel: ObservableObject {
     private weak var timer: Timer?
 
     private let provider: PrayerProvider
-    private let notificationController = NotificationController()
+    private var sortedTimes: [PrayerTime] = []
 
     private var cancellables = Set<AnyCancellable>()
-    private var isSchedulingNotifications: Bool = false
-    private var rescheduleNotificationsRequired: Bool = false
-    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     init(provider: PrayerProvider) {
         self.provider = provider
@@ -42,8 +41,9 @@ class PrayerTimesViewModel: ObservableObject {
         }
 
         notificationSettings.didUpdate
-            .sink { [weak self] in
-                self?.updateNotifications()
+            .sink { [weak self] change in
+                // Only prompt or warn in response to the user switching a prayer on.
+                self?.scheduleNotifications(userEnabled: change == .prayerEnabled)
             }.store(in: &cancellables)
     }
     
@@ -58,74 +58,78 @@ class PrayerTimesViewModel: ObservableObject {
     func loadData() {
         loading = true
         if let cache = provider.cachedPrayerSchedule {
-            setPrayerData(schedule: cache, fromCache: true)
+            setPrayerData(schedule: cache)
         }
         Task {
             do {
-                startBackgroundTask()
-                let schedule = try await self.provider.fetchPrayers(forceRefresh: false)
-                self.setPrayerData(schedule: schedule, fromCache: false)
+                let backgroundTask = BackgroundTask()
+                defer { backgroundTask.end() }
+                let schedule = try await self.provider.fetchWithFallback()
+                self.setPrayerData(schedule: schedule)
+                self.loading = false
                 WidgetCenter.shared.reloadAllTimelines()
+                // Prompts when prayers are already enabled but permission was never decided,
+                // such as after restoring a backup to a new device.
+                await self.updateNotifications(requestPermission: true, showAlerts: false)
             } catch {
                 self.error = true
+                self.loading = false
             }
-            self.loading = false
         }
     }
     
-    private func setPrayerData(schedule: PrayerSchedule, fromCache: Bool) {
+    func retryNotifications() {
+        scheduleNotifications(userEnabled: true)
+    }
+
+    private func scheduleNotifications(userEnabled: Bool) {
+        Task {
+            let backgroundTask = BackgroundTask()
+            defer { backgroundTask.end() }
+            await updateNotifications(requestPermission: userEnabled, showAlerts: userEnabled)
+        }
+    }
+
+    private func setPrayerData(schedule: PrayerSchedule) {
         prayerDays = schedule.prayerDays
             .filter { Calendar.zonedCalendar.compare(Date(), to: $0.date, toGranularity: .day) != .orderedDescending }
         fridaySchedule = schedule.fridaySchedule
+        sortedTimes = prayerDays.flatMap(\.prayerTimes).sorted { $0.adhan < $1.adhan }
         updateNextPrayer()
-        if !fromCache {
-            updateNotifications()
-        }
     }
-    
+
     private func updateNextPrayer() {
-        let newUpcoming = PrayerDay.upcomingPrayer(prayerDays: prayerDays)
+        let now = Date()
+        let newUpcoming = sortedTimes.first { $0.adhan > now }
         if newUpcoming != upcoming {
             upcoming = newUpcoming
         }
     }
 
-    private func updateNotifications() {
-        guard !isSchedulingNotifications else {
-            rescheduleNotificationsRequired = true
-            return
-        }
-        
-        isSchedulingNotifications = true
-        let enabledPrayers = Prayer.allCases.filter { notificationSettings.isEnabled(for: $0) }
-        startBackgroundTask()
-        Task {
-            await self.notificationController.scheduleNotifications(prayerDays: self.prayerDays,
-                                                                    enabledPrayers: enabledPrayers,
-                                                                    notificationType: self.notificationSettings.type)
-            
-            self.isSchedulingNotifications = false
-            if self.rescheduleNotificationsRequired {
-                self.rescheduleNotificationsRequired = false
-                updateNotifications()
-            } else {
-                self.endBackgroundTask()
-            }
+    private func updateNotifications(requestPermission: Bool, showAlerts: Bool) async {
+        let result = await NotificationController.shared.scheduleNotifications(
+            prayerDays: prayerDays, requestPermission: requestPermission
+        )
+        if showAlerts {
+            notificationsDenied = result == .denied
+            notificationsFailed = result == .failed
         }
     }
-    
-    private func startBackgroundTask() {
-        if backgroundTask == .invalid {
-            backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
-                self?.endBackgroundTask()
-            }
+}
+
+@MainActor
+final class BackgroundTask {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    init() {
+        identifier = UIApplication.shared.beginBackgroundTask { [weak self] in
+            self?.end()
         }
     }
 
-    private func endBackgroundTask() {
-        if backgroundTask != .invalid {
-            UIApplication.shared.endBackgroundTask(backgroundTask)
-            backgroundTask = .invalid
-        }
+    func end() {
+        guard identifier != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(identifier)
+        identifier = .invalid
     }
 }

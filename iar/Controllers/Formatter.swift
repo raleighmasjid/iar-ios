@@ -16,16 +16,6 @@ enum Formatter {
     }()
 }
 
-extension Calendar {
-    static let zonedCalendar: Calendar = {
-        var cal = Calendar(identifier: .gregorian)
-        if let zone = TimeZone(identifier: "America/New_York") {
-            cal.timeZone = zone
-        }
-        return cal
-    }()
-}
-
 extension Date {
     func dayFormatted() -> String {
         Formatter.dayFormatter.string(from: self)

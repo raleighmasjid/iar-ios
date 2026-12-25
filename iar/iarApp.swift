@@ -35,10 +35,14 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil
     ) -> Bool {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundTaskIdentifier, using: nil) { bgTask in
-            Task {
+            let refresh = Task {
                 await self.refreshNotifications()
+            }
+            bgTask.expirationHandler = { refresh.cancel() }
+            Task {
+                let success = await refresh.value
                 self.scheduleAppRefresh()
-                bgTask.setTaskCompleted(success: true)
+                bgTask.setTaskCompleted(success: success && !refresh.isCancelled)
             }
         }
 
@@ -119,19 +123,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         }
     }
     
-    func refreshNotifications() async {
-        let prayerProvider = NetworkPrayerProvider()
-        guard let schedule = try? await prayerProvider.fetchPrayers(forceRefresh: false) else {
-            return
-        }
-        
-        let notificationSettings = NotificationSettings()
-        let notificationController = NotificationController()
-        let enabledPrayers = Prayer.allCases.filter { notificationSettings.isEnabled(for: $0) }
-                
-        await notificationController.scheduleNotifications(prayerDays: schedule.prayerDays,
-                                                           enabledPrayers: enabledPrayers,
-                                                           notificationType: notificationSettings.type)
+    @MainActor
+    func refreshNotifications() async -> Bool {
+        guard let schedule = try? await NetworkPrayerProvider().fetchWithFallback(),
+              !Task.isCancelled else { return false }
+        let result = await NotificationController.shared.scheduleNotifications(prayerDays: schedule.prayerDays)
         WidgetCenter.shared.reloadAllTimelines()
+        return result == .success
     }
 }

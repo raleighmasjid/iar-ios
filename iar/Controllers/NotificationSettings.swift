@@ -11,7 +11,11 @@ import SwiftUI
 
 class NotificationSettings: ObservableObject {
     
-    private let publisher = PassthroughSubject<Void, Never>()
+    enum Change {
+        case prayerEnabled, prayerDisabled, typeChanged, permissionGranted
+    }
+
+    private let publisher = PassthroughSubject<Change, Never>()
     
     static let fajrKey = "fajrNotification"
     static let shuruqKey = "shuruqNotification"
@@ -42,11 +46,11 @@ class NotificationSettings: ObservableObject {
     @AppStorage(NotificationSettings.notificationTypeKey)
     var type: NotificationType = .saadAlghamidi {
         didSet {
-            publisher.send()
+            publisher.send(.typeChanged)
         }
     }
     
-    var didUpdate: AnyPublisher<Void, Never> {
+    var didUpdate: AnyPublisher<Change, Never> {
         publisher.receive(on: RunLoop.main).eraseToAnyPublisher()
     }
     
@@ -82,7 +86,12 @@ class NotificationSettings: ObservableObject {
         case .isha:
             isha = enabled
         }
-        publisher.send()
+        publisher.send(enabled ? .prayerEnabled : .prayerDisabled)
+    }
+
+    /// Call after notification permission is granted outside of scheduling, so enabled prayers get scheduled.
+    func permissionGranted() {
+        publisher.send(.permissionGranted)
     }
     
     func boundValue(for prayer: Prayer) -> Binding<Bool> {
