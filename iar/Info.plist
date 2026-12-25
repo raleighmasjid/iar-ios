@@ -6,6 +6,19 @@
 	<array>
 		<string>com.lemosys.IARMasjid.localNotificationsRefresh</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.lemosys.IARMasjid</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>iarmasjid</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>comgooglemaps</string>

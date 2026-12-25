@@ -33,6 +33,7 @@ struct WebView: View {
     
     var body: some View {
         WebkitView(url: destination.url, helper: helper)
+        .id(destination.url)
         .navigationTitle(destination.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -90,15 +91,15 @@ struct WebkitView: UIViewRepresentable {
         let wkWebView = WKWebView()
         wkWebView.navigationDelegate = helper
         wkWebView.uiDelegate = helper
-        return wkWebView
-    }
- 
-    func updateUIView(_ wkWebView: WKWebView, context: Context) {
+        // Loading state updates must not restart navigation or undo redirects.
         if let validURL = URL(string: url) {
             let request = URLRequest(url: validURL)
             wkWebView.load(request)
         }
+        return wkWebView
     }
+
+    func updateUIView(_ wkWebView: WKWebView, context: Context) {}
 }
 
 class WebViewHelper: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {

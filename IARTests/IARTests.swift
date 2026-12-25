@@ -11,10 +11,10 @@ import Testing
 struct IARTests {
 
     @Test func testNormalizedSmallestAngleAlreadyValid() {
-        let angle1 = CompassAngle.valid(10)
+        let angle1 = CompassAngle.valid(heading: 10, deviation: 0)
         #expect(angle1.normalizedSmallestAngle == 10)
         
-        let angle2 = CompassAngle.valid(-10)
+        let angle2 = CompassAngle.valid(heading: -10, deviation: 0)
         #expect(angle2.normalizedSmallestAngle == -10)
     }
     
@@ -30,30 +30,30 @@ struct IARTests {
     }
     
     @Test func testNormalizedSmallestAngleWindDown() {
-        let angle1 = CompassAngle.valid(370)
+        let angle1 = CompassAngle.valid(heading: 370, deviation: 0)
         #expect(angle1.normalizedSmallestAngle == 10)
         
-        let angle2 = CompassAngle.valid(1070)
+        let angle2 = CompassAngle.valid(heading: 1070, deviation: 0)
         #expect(angle2.normalizedSmallestAngle == -10)
         
-        let angle3 = CompassAngle.valid(540)
+        let angle3 = CompassAngle.valid(heading: 540, deviation: 0)
         #expect(angle3.normalizedSmallestAngle == 180)
         
-        let angle4 = CompassAngle.valid(541)
+        let angle4 = CompassAngle.valid(heading: 541, deviation: 0)
         #expect(angle4.normalizedSmallestAngle == -179)
     }
     
     @Test func testNormalizedSmallestAngleWindUp() {
-        let angle1 = CompassAngle.valid(-370)
+        let angle1 = CompassAngle.valid(heading: -370, deviation: 0)
         #expect(angle1.normalizedSmallestAngle == -10)
         
-        let angle2 = CompassAngle.valid(-1070)
+        let angle2 = CompassAngle.valid(heading: -1070, deviation: 0)
         #expect(angle2.normalizedSmallestAngle == 10)
         
-        let angle3 = CompassAngle.valid(-540)
+        let angle3 = CompassAngle.valid(heading: -540, deviation: 0)
         #expect(angle3.normalizedSmallestAngle == 180)
         
-        let angle4 = CompassAngle.valid(-541)
+        let angle4 = CompassAngle.valid(heading: -541, deviation: 0)
         #expect(angle4.normalizedSmallestAngle == 179)
     }
 

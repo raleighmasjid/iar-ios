@@ -14,6 +14,7 @@ struct MainView: View {
     @StateObject var newsViewModel = NewsViewModel(provider: NetworkNewsProvider())
     @StateObject var compassViewModel = CompassViewModel(provider: CoreLocationProvider())
     
+    @EnvironmentObject var linkRouter: NotificationLinkRouter
     @Environment(\.scenePhase) var scenePhase
     @State var didEnterBackground = false
 
@@ -77,6 +78,26 @@ struct MainView: View {
             prayerTimesViewModel.loadData()
             newsViewModel.loadData()
         }
+        .onOpenURL { url in
+            linkRouter.handle(url: url)
+        }
+        .sheet(item: $linkRouter.presentedLink) { presented in
+            NavigationStack {
+                WebView(presented.webLink)
+                    .id(presented.id)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button {
+                                linkRouter.presentedLink = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                            }
+                            .accessibilityLabel("Close")
+                        }
+                    }
+            }
+            .tint(.accent)
+        }
     }
     
     func styleTabBar() {
@@ -92,5 +113,6 @@ struct MainView: View {
 #if DEBUG
 #Preview {
     MainView()
+        .environmentObject(NotificationLinkRouter())
 }
 #endif

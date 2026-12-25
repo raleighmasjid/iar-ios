@@ -20,6 +20,7 @@ struct iarApp: App {
     var body: some Scene {
         WindowGroup {
             MainView()
+                .environmentObject(appDelegate.linkRouter)
         }
     }
 }
@@ -27,6 +28,7 @@ struct iarApp: App {
 class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, MessagingDelegate {
     
     let backgroundTaskIdentifier = "com.lemosys.IARMasjid.localNotificationsRefresh"
+    let linkRouter = NotificationLinkRouter()
     
     func application(
         _ application: UIApplication,
@@ -68,6 +70,44 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
                                   withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
           completionHandler([[.banner, .sound, .badge]])
       }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else {
+            completionHandler()
+            return
+        }
+        let content = response.notification.request.content
+        if let webLink = NotificationLinkHandler.extractLink(
+            from: content.userInfo,
+            notificationTitle: content.title
+        ) {
+            Task { @MainActor in
+                self.linkRouter.open(webLink)
+                completionHandler()
+            }
+        } else {
+            completionHandler()
+        }
+    }
+
+    // Firebase In-App Messaging calls these delegate methods directly for campaign actions.
+    func application(_ app: UIApplication,
+                     open url: URL,
+                     options: [UIApplication.OpenURLOptionsKey : Any] = [:]) -> Bool {
+        linkRouter.handle(url: url)
+    }
+
+    func application(_ application: UIApplication,
+                     continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+        guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = userActivity.webpageURL else {
+            return false
+        }
+        return linkRouter.handle(url: url)
+    }
     
     func scheduleAppRefresh() {
         let request = BGAppRefreshTaskRequest(identifier: backgroundTaskIdentifier)
