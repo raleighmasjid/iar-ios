@@ -36,14 +36,11 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     ) -> Bool {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundTaskIdentifier, using: nil) { bgTask in
             let refresh = Task {
-                await self.refreshNotifications()
+                let success = await self.refreshNotifications()
+                self.scheduleAppRefresh()
+                bgTask.setTaskCompleted(success: success && !Task.isCancelled)
             }
             bgTask.expirationHandler = { refresh.cancel() }
-            Task {
-                let success = await refresh.value
-                self.scheduleAppRefresh()
-                bgTask.setTaskCompleted(success: success && !refresh.isCancelled)
-            }
         }
 
         scheduleAppRefresh()

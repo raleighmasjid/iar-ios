@@ -50,7 +50,6 @@
             "Controllers/PrayerProvider.swift",
             "Controllers/StoredDefault.swift",
             "Extensions/Calendar.swift",
-            "Extensions/Sequence.swift",
             "Extensions/URLSession.swift",
             "Models/Prayer.swift",
             "Models/PrayerTime.swift",

@@ -11,7 +11,7 @@ enum Formatter {
     static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "E, MMM d, y"
-        formatter.timeZone = TimeZone(identifier: "America/New_York")
+        formatter.timeZone = Calendar.zonedCalendar.timeZone
         return formatter
     }()
 }

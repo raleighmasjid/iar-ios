@@ -156,11 +156,7 @@ struct PrayerScreen: View {
                   secondaryButton: .cancel(Text("Dismiss")))
         }
         .alert("Prayer notifications are blocked", isPresented: $viewModel.notificationsDenied) {
-            Button("Open Settings") {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
-                    openURL(url)
-                }
-            }
+            Button("Open Settings") { openURL(UIApplication.appSettingsURL) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Allow notifications in Settings to receive your selected prayer reminders.")

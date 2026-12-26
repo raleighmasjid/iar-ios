@@ -27,4 +27,9 @@ struct PrayerSchedule: Codable {
         // 5 minute cache lifetime
         return cacheInterval < 5 * 60
     }
+
+    var hasUpcomingPrayers: Bool {
+        let now = Date()
+        return prayerDays.contains { $0.adhan.isha > now }
+    }
 }

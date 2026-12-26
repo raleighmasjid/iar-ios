@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import UIKit
 import SwiftUI
 import Combine
 import WidgetKit
@@ -94,7 +93,7 @@ class PrayerTimesViewModel: ObservableObject {
         prayerDays = schedule.prayerDays
             .filter { Calendar.zonedCalendar.compare(Date(), to: $0.date, toGranularity: .day) != .orderedDescending }
         fridaySchedule = schedule.fridaySchedule
-        sortedTimes = prayerDays.flatMap(\.prayerTimes).sorted { $0.adhan < $1.adhan }
+        sortedTimes = prayerDays.flatMap(\.prayerTimes).sorted(comparingKeyPath: \.adhan)
         updateNextPrayer()
     }
 
@@ -114,22 +113,5 @@ class PrayerTimesViewModel: ObservableObject {
             notificationsDenied = result == .denied
             notificationsFailed = result == .failed
         }
-    }
-}
-
-@MainActor
-final class BackgroundTask {
-    private var identifier: UIBackgroundTaskIdentifier = .invalid
-
-    init() {
-        identifier = UIApplication.shared.beginBackgroundTask { [weak self] in
-            self?.end()
-        }
-    }
-
-    func end() {
-        guard identifier != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(identifier)
-        identifier = .invalid
     }
 }

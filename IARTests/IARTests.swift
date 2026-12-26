@@ -80,7 +80,6 @@ struct IARTests {
     }
 }
 
-@MainActor
 struct PrayerNotificationTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
@@ -89,8 +88,8 @@ struct PrayerNotificationTests {
             PrayerTime(prayer: .fajr, adhan: now.addingTimeInterval(Double(day) * 86400), iqamah: nil)
         }
         for reserved in [0, 2, 63, 64, 65] {
-            let result = NotificationController.upcoming(times + times, enabled: [.fajr],
-                                                         now: now, reserved: reserved)
+            let result = PrayerNotification.upcoming(times + times, enabled: [.fajr],
+                                                     now: now, reserved: reserved)
             #expect(result == Array(times.reversed().prefix(max(0, 63 - reserved))))
         }
     }
@@ -99,10 +98,10 @@ struct PrayerNotificationTests {
         let sunrise = PrayerTime(prayer: .shuruq, adhan: now.addingTimeInterval(1800), iqamah: nil)
         let fajr = PrayerTime(prayer: .fajr, adhan: now.addingTimeInterval(60), iqamah: nil)
         #expect(sunrise.notificationTime == now)
-        #expect(NotificationController.upcoming([sunrise, fajr], enabled: [.shuruq],
-                                                now: now, reserved: 0).isEmpty)
-        #expect(NotificationController.upcoming([fajr, sunrise], enabled: [.fajr, .shuruq],
-                                                now: now.addingTimeInterval(-1), reserved: 0) == [sunrise, fajr])
+        #expect(PrayerNotification.upcoming([sunrise, fajr], enabled: [.shuruq],
+                                            now: now, reserved: 0).isEmpty)
+        #expect(PrayerNotification.upcoming([fajr, sunrise], enabled: [.fajr, .shuruq],
+                                            now: now.addingTimeInterval(-1), reserved: 0) == [sunrise, fajr])
     }
 
     @Test func reminderFollowsLastAlert() throws {
@@ -110,33 +109,33 @@ struct PrayerNotificationTests {
             PrayerTime(prayer: .shuruq, adhan: now.addingTimeInterval(Double(day) * 86400), iqamah: nil)
         }
         for count in [1, 80] {
-            let planned = NotificationController.upcoming(Array(times.prefix(count)), enabled: [.shuruq],
-                                                          now: now, reserved: 0)
-            let requests = NotificationController.requests(for: planned, notificationType: .silent)
+            let planned = PrayerNotification.upcoming(Array(times.prefix(count)), enabled: [.shuruq],
+                                                      now: now, reserved: 0)
+            let requests = PrayerNotification.requests(for: planned, notificationType: .silent)
             #expect(requests.count == min(count, 63) + 1)
             let reminder = try #require(requests.last)
-            #expect(reminder.identifier == NotificationController.reminderIdentifier)
+            #expect(reminder.identifier == PrayerNotification.reminderIdentifier)
             #expect(reminder.content.sound == nil)
             let trigger = try #require(reminder.trigger as? UNCalendarNotificationTrigger)
             let last = try #require(planned.last)
             #expect(trigger.dateComponents.date == last.notificationTime.addingTimeInterval(900))
         }
-        #expect(NotificationController.requests(for: [], notificationType: .silent).isEmpty)
+        #expect(PrayerNotification.requests(for: [], notificationType: .silent).isEmpty)
     }
 
     @Test func recognizesExistingPrayerIdentifiers() {
         for prayer in Prayer.allCases {
             let time = PrayerTime(prayer: prayer, adhan: now, iqamah: nil)
-            #expect(NotificationController.prayer(for: time.notificationIdentifier) == prayer)
+            #expect(PrayerNotification.prayer(for: time.notificationIdentifier) == prayer)
         }
-        #expect(NotificationController.prayer(for: "community-event") == nil)
+        #expect(PrayerNotification.prayer(for: "community-event") == nil)
     }
 
     @Test func ownsCurrentRequests() {
         let times = Prayer.allCases.map { PrayerTime(prayer: $0, adhan: now, iqamah: nil) }
-        let requests = NotificationController.requests(for: times, notificationType: .silent)
+        let requests = PrayerNotification.requests(for: times, notificationType: .silent)
         #expect(requests.count == times.count + 1)
-        #expect(requests.allSatisfy(NotificationController.isOwned))
+        #expect(requests.allSatisfy(PrayerNotification.isOwned))
     }
 
     @Test func ownsLegacyPrayersButNotOtherUUIDRequests() {
@@ -150,10 +149,10 @@ struct PrayerNotificationTests {
         let legacyBodies: [(String, Prayer)] = [("Fajr", .fajr), ("Shuruq is in 30 minutes", .shuruq), ("Dhuhr", .dhuhr),
                                                 ("Asr", .asr), ("Maghrib", .maghrib), ("Isha", .isha)]
         for (body, prayer) in legacyBodies {
-            #expect(NotificationController.prayer(for: request(body: body)) == prayer)
+            #expect(PrayerNotification.prayer(for: request(body: body)) == prayer)
         }
-        #expect(!NotificationController.isOwned(request(body: "Community dinner tonight")))
-        #expect(!NotificationController.isOwned(request(title: "Reminder", body: "Fajr")))
-        #expect(!NotificationController.isOwned(request(body: "Fajr", id: "community-event")))
+        #expect(!PrayerNotification.isOwned(request(body: "Community dinner tonight")))
+        #expect(!PrayerNotification.isOwned(request(title: "Reminder", body: "Fajr")))
+        #expect(!PrayerNotification.isOwned(request(body: "Fajr", id: "community-event")))
     }
 }

@@ -55,8 +55,8 @@ struct SettingsList: View {
                 if (try? await center.requestAuthorization(options: [.alert, .sound])) == true {
                     notifications.permissionGranted()
                 }
-            } else if let url = URL(string: UIApplication.openSettingsURLString) {
-                openURL(url)
+            } else {
+                openURL(UIApplication.appSettingsURL)
             }
         }
     }
