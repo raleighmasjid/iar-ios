@@ -49,14 +49,14 @@ struct SettingsList: View {
     
     
     func handleNotifications() {
-        UNUserNotificationCenter.current().getNotificationSettings { settings in
-            switch settings.authorizationStatus {
-            case .notDetermined:
-                UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
-                    print("Permission granted: \(granted)")
+        Task { @MainActor in
+            let center = UNUserNotificationCenter.current()
+            if await center.notificationSettings().authorizationStatus == .notDetermined {
+                if (try? await center.requestAuthorization(options: [.alert, .sound])) == true {
+                    notifications.permissionGranted()
                 }
-            default:
-                openURL(URL(string: UIApplication.openSettingsURLString)!)
+            } else {
+                openURL(UIApplication.appSettingsURL)
             }
         }
     }

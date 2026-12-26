@@ -49,7 +49,7 @@ struct PrayerTimelineEntry: TimelineEntry {
                 let entry = switch prayerTime.prayer {
                 case .fajr:
                     PrayerTimelineEntry(
-                        date: Calendar.current.startOfDay(for: prayerDay.date),
+                        date: Calendar.zonedCalendar.startOfDay(for: prayerDay.date),
                         prayerDay: prayerDay,
                         currentPrayer: nil,
                         nextPrayer: prayerTime
@@ -79,7 +79,7 @@ struct PrayerTimelineEntry: TimelineEntry {
             }
         }
 
-        return entries.filter { $0.nextPrayer.adhan >= Date() }
+        return entries.filter { $0.nextPrayer.adhan > Date() }
     }
     
     static func snapshot(prayerSchedule: PrayerSchedule) -> PrayerTimelineEntry {

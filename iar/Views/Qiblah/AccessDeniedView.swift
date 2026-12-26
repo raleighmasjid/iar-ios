@@ -19,7 +19,7 @@ struct AccessDeniedView: View {
                 .foregroundStyle(.primaryText)
                 .scalingFont(size: 18)
             Button {
-                openURL(URL(string: UIApplication.openSettingsURLString)!)
+                openURL(UIApplication.appSettingsURL)
             } label: {
                 Text("System Settings")
                     .font(.headline)

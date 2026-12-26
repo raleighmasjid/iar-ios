@@ -10,7 +10,8 @@ import Combine
 
 protocol PrayerProvider: AnyObject {
     var cachedPrayerSchedule: PrayerSchedule? { get }
-    func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule
+    /// Fetches the schedule, or throws if it's unavailable. Use `fetchWithFallback()` to fall back to the cache.
+    func fetchPrayers() async throws -> PrayerSchedule
 }
 
 class NetworkPrayerProvider: PrayerProvider {
@@ -20,17 +21,35 @@ class NetworkPrayerProvider: PrayerProvider {
     private(set) var cachedPrayerSchedule: PrayerSchedule?
 
     @MainActor
-    func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule {
-        if let cache = cachedPrayerSchedule, cache.isValidCache, !forceRefresh {
+    func fetchPrayers() async throws -> PrayerSchedule {
+        if let cache = cachedPrayerSchedule, cache.isValidCache, cache.hasUpcomingPrayers {
             return cache
         }
 
-        let (data, _) = try await session.data(from: "https://raleighmasjid.org/API/app/prayer-schedule/")
+        let (data, response) = try await session.data(from: "https://raleighmasjid.org/API/app/prayer-schedule/")
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw URLError(.badServerResponse)
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var schedule = try decoder.decode(PrayerSchedule.self, from: data)
+        guard schedule.hasUpcomingPrayers else { throw URLError(.cannotParseResponse) }
         schedule.cacheDate = Date()
         cachedPrayerSchedule = schedule
         return schedule
+    }
+}
+
+extension PrayerProvider {
+    @MainActor
+    func fetchWithFallback() async throws -> PrayerSchedule {
+        do {
+            return try await fetchPrayers()
+        } catch {
+            guard !Task.isCancelled, let cache = cachedPrayerSchedule, cache.hasUpcomingPrayers else {
+                throw error
+            }
+            return cache
+        }
     }
 }

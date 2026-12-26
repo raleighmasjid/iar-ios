@@ -9,6 +9,7 @@ import SwiftUI
 
 struct PrayerScreen: View {
 
+    @Environment(\.openURL) private var openURL
     @ObservedObject var viewModel: PrayerTimesViewModel
 
     @State var contentArea: CGRect = .zero
@@ -153,6 +154,18 @@ struct PrayerScreen: View {
                   primaryButton: .default(Text("Retry"),
                                           action: { viewModel.loadData() }),
                   secondaryButton: .cancel(Text("Dismiss")))
+        }
+        .alert("Prayer notifications are blocked", isPresented: $viewModel.notificationsDenied) {
+            Button("Open Settings") { openURL(UIApplication.appSettingsURL) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Allow notifications in Settings to receive your selected prayer reminders.")
+        }
+        .alert("Unable to schedule notifications", isPresented: $viewModel.notificationsFailed) {
+            Button("Retry") { viewModel.retryNotifications() }
+            Button("Dismiss", role: .cancel) {}
+        } message: {
+            Text("Some of your prayer reminders may not be delivered.")
         }
         .overlay(alignment: .top) {
             stickyHeader
