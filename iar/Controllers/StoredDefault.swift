@@ -12,6 +12,7 @@ struct StoredDefault<T: Codable> {
     
     enum DefaultKey: String {
         case prayerScheduleCache
+        case widgetPrayerScheduleCache
         case newsCache
         case viewedAnnouncements
     }

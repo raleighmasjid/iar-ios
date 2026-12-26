@@ -154,47 +154,104 @@ final class MissingPrayerTimesTests {
     }
 }
 
-/// Runs the real provider against responses that the test releases in its own order.
+/// Runs the real provider against responses that the test releases when it chooses.
 @MainActor
-@Test func olderResponseDoesNotReplaceANewerSchedule() async throws {
-    let suiteName = "ResponseOrderTests-\(UUID().uuidString)"
-    let store = try #require(UserDefaults(suiteName: suiteName))
-    defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+@Suite(.serialized)
+final class ResponseOrderTests {
+    private let suiteName = "ResponseOrderTests-\(UUID().uuidString)"
+    private let store: UserDefaults
+    private let session: URLSession
+    private let settings: NotificationSettings
+    private let center = FakeNotificationCenter()
+    private let controller: NotificationController
+    private let older: PrayerSchedule
+    private let newer: PrayerSchedule
 
-    let today = PrayerDay.starting(at: Date().addingTimeInterval(-6 * 3600))
-    let tomorrow = PrayerDay.starting(at: Date().addingTimeInterval(18 * 3600))
-    let older = PrayerSchedule(prayerDays: [today], fridaySchedule: [])
-    let newer = PrayerSchedule(prayerDays: [today, tomorrow], fridaySchedule: [])
-    var cache = StoredDefault<PrayerSchedule?>(key: .prayerScheduleCache, defaultValue: nil, store: store)
-    cache.wrappedValue = older
+    init() throws {
+        store = try #require(UserDefaults(suiteName: suiteName))
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [HeldProtocol.self]
+        session = URLSession(configuration: configuration)
+        HeldProtocol.requests = []
+        settings = NotificationSettings(store: store)
+        controller = NotificationController(center: center, settingsStore: store)
 
-    let configuration = URLSessionConfiguration.ephemeral
-    configuration.protocolClasses = [HeldProtocol.self]
-    let provider = NetworkPrayerProvider(session: URLSession(configuration: configuration), cacheStore: store)
-    let settings = NotificationSettings(store: store)
-    let center = FakeNotificationCenter()
-    let viewModel = PrayerTimesViewModel(
-        provider: provider,
-        notificationSettings: settings,
-        notificationController: NotificationController(center: center, settingsStore: store)
-    )
+        let today = PrayerDay.starting(at: Date().addingTimeInterval(-6 * 3600))
+        let tomorrow = PrayerDay.starting(at: Date().addingTimeInterval(18 * 3600))
+        older = PrayerSchedule(prayerDays: [today], fridaySchedule: [])
+        newer = PrayerSchedule(prayerDays: [today, tomorrow], fridaySchedule: [])
+    }
 
-    settings.setEnabled(true, for: .isha)
-    viewModel.loadData()
-    try await waitUntil { HeldProtocol.requests.count == 1 }
-    settings.setEnabled(true, for: .fajr)
-    try await waitUntil { HeldProtocol.requests.count == 2 }
+    deinit {
+        UserDefaults.standard.removePersistentDomain(forName: suiteName)
+    }
 
-    try HeldProtocol.requests[1].respond(with: newer)
-    try await waitUntil { center.prayers.count == 3 }
-    try HeldProtocol.requests[0].respond(with: older)
-    try await waitUntil { !viewModel.loading }
-    try await Task.sleep(for: .milliseconds(200))
+    private func saveFromApp(_ schedule: PrayerSchedule) {
+        var cache = StoredDefault<PrayerSchedule?>(key: .prayerScheduleCache, defaultValue: nil, store: store)
+        cache.wrappedValue = schedule
+    }
 
-    #expect(viewModel.prayerDays.count == 2)
-    #expect(provider.cachedPrayerSchedule?.prayerDays.count == 2)
-    #expect(center.prayers.filter { $0 == .fajr }.count == 1)
-    #expect(center.prayers.filter { $0 == .isha }.count == 2)
+    private func viewModel() -> PrayerTimesViewModel {
+        PrayerTimesViewModel(provider: NetworkPrayerProvider(session: session, cacheStore: store),
+                             notificationSettings: settings, notificationController: controller)
+    }
+
+    private func expectTomorrowSurvived(in viewModel: PrayerTimesViewModel) {
+        #expect(viewModel.prayerDays.count == 2)
+        #expect(NetworkPrayerProvider(cacheStore: store).cachedPrayerSchedule?.prayerDays.count == 2)
+        #expect(center.prayers.filter { $0 == .fajr }.count == 1)
+        #expect(center.prayers.filter { $0 == .isha }.count == 2)
+    }
+
+    @Test func olderResponseDoesNotReplaceANewerSchedule() async throws {
+        saveFromApp(older)
+        let viewModel = viewModel()
+        settings.setEnabled(true, for: .isha)
+        viewModel.loadData()
+        try await waitUntil { HeldProtocol.requests.count == 1 }
+        settings.setEnabled(true, for: .fajr)
+        try await waitUntil { HeldProtocol.requests.count == 2 }
+
+        try HeldProtocol.requests[1].respond(with: newer)
+        try await waitUntil { center.prayers.count == 3 }
+        try HeldProtocol.requests[0].respond(with: older)
+        try await waitUntil { !viewModel.loading }
+        try await Task.sleep(for: .milliseconds(200))
+
+        expectTomorrowSurvived(in: viewModel)
+    }
+
+    /// The app saves a newer schedule after the widget checks the cache, right before the widget saves its own.
+    @Test func olderWidgetSaveDoesNotReplaceANewerAppSchedule() async throws {
+        let widgetStore = try #require(InterruptedDefaults(suiteName: suiteName))
+        let widget = NetworkPrayerProvider(isWidget: true, session: session, cacheStore: widgetStore)
+        let widgetFetch = Task { try await widget.fetchPrayers(forceRefresh: false) }
+        try await waitUntil { HeldProtocol.requests.count == 1 }
+
+        var interruptions = 0
+        widgetStore.beforeSaving = {
+            interruptions += 1
+            var saved = self.newer
+            saved.cacheDate = Date()
+            self.saveFromApp(saved)
+        }
+        try HeldProtocol.requests[0].respond(with: older)
+        _ = try await widgetFetch.value
+        #expect(interruptions == 1)
+
+        settings.setEnabled(true, for: .isha)
+        settings.setEnabled(true, for: .fajr)
+        _ = await controller.scheduleNotifications(prayerDays: newer.prayerDays)
+        #expect(center.prayers.count == 3)
+
+        let viewModel = viewModel()
+        viewModel.loadData()
+        try await waitUntil { !viewModel.loading }
+        try await Task.sleep(for: .milliseconds(200))
+
+        #expect(HeldProtocol.requests.count == 1)
+        expectTomorrowSurvived(in: viewModel)
+    }
 }
 
 struct WidgetTimelineTests {
@@ -309,6 +366,16 @@ private final class HeldProtocol: URLProtocol {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: try encoder.encode(schedule))
         client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Runs a closure right before each save.
+private final class InterruptedDefaults: UserDefaults {
+    var beforeSaving: (() -> Void)?
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        beforeSaving?()
+        super.set(value, forKey: defaultName)
     }
 }
 

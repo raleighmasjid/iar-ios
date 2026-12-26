@@ -61,7 +61,7 @@ The app follows MVVM. Views observe view models, and view models get their data 
 
 The app loads data at launch, when it returns to the foreground and when the day changes. It shows cached data first, then requests new data if the cache is more than 5 minutes old.
 
-If the prayer schedule can't be fetched, the app and widget keep using the cached one as long as it still has upcoming prayers. The cache is in an app group, so the app and widget share it. After a failed fetch, the widget asks to reload within an hour instead of waiting until its entries run out.
+If the prayer schedule can't be fetched, the app and widget keep using the cached one as long as it still has upcoming prayers. The app and widget each save their own copy in an app group, and both read whichever is newer. After a failed fetch, the widget asks to reload within an hour instead of waiting until its entries run out.
 
 Day boundaries and notification times use the masjid's time zone, `America/New_York`, through `Calendar.zonedCalendar`.
 

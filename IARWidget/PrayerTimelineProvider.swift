@@ -9,7 +9,7 @@ import Foundation
 import WidgetKit
 
 struct PrayerTimelineProvider: TimelineProvider {
-    let networkPrayerProvider = NetworkPrayerProvider()
+    let networkPrayerProvider = NetworkPrayerProvider(isWidget: true)
     
     func placeholder(in context: Context) -> PrayerTimelineEntry {
         PrayerTimelineEntry.placeholder()
