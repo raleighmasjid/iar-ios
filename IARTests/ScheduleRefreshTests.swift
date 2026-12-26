@@ -17,7 +17,10 @@ struct BackgroundRefreshTests {
         let provider = StalledProvider()
         let task = FakeRefreshTask()
         var scheduled = 0
-        AppDelegate().handleAppRefresh(task, provider: provider) { scheduled += 1 }
+        AppDelegate().handleAppRefresh(task, provider: provider,
+                                       notificationController: NotificationController(center: FakeNotificationCenter())) {
+            scheduled += 1
+        }
         #expect(scheduled == 1)
 
         try await waitUntil { StalledProtocol.started }
@@ -32,6 +35,49 @@ struct BackgroundRefreshTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(task.completions == [false])
         #expect(scheduled == 1)
+    }
+
+    /// The refresh is stuck either behind another update or in its own call to the notification center.
+    @Test(arguments: [true, false]) func expirationDoesNotWaitForNotifications(behindAnotherUpdate: Bool) async throws {
+        let center = BlockedNotificationCenter()
+        let controller = NotificationController(center: center)
+        if behindAnotherUpdate {
+            Task { await controller.scheduleNotifications(prayerDays: []) }
+            try await waitUntil { center.waiting.count == 1 }
+        }
+
+        let schedule = PrayerSchedule(prayerDays: [.starting(at: Date())], fridaySchedule: [])
+        let provider = StubProvider(cached: schedule)
+        provider.fetched = schedule
+        let task = FakeRefreshTask()
+        AppDelegate().handleAppRefresh(task, provider: provider, notificationController: controller) {}
+        try await waitUntil { center.waiting.count == 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(task.completions.isEmpty)
+
+        task.expirationHandler?()
+        #expect(task.completions == [false])
+
+        center.unblock()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(task.completions == [false])
+    }
+
+    @Test func reportsSuccessOnce() async throws {
+        let schedule = PrayerSchedule(prayerDays: [.starting(at: Date())], fridaySchedule: [])
+        let provider = StubProvider(cached: schedule)
+        provider.fetched = schedule
+        let task = FakeRefreshTask()
+        let suiteName = "BackgroundRefreshTests-\(UUID().uuidString)"
+        let store = try #require(UserDefaults(suiteName: suiteName))
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        AppDelegate().handleAppRefresh(
+            task, provider: provider,
+            notificationController: NotificationController(center: FakeNotificationCenter(), settingsStore: store)
+        ) {}
+        try await waitUntil { !task.completions.isEmpty }
+        task.expirationHandler?()
+        #expect(task.completions == [true])
     }
 }
 
@@ -106,6 +152,49 @@ final class MissingPrayerTimesTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(!viewModel.notificationTimesUnavailable)
     }
+}
+
+/// Runs the real provider against responses that the test releases in its own order.
+@MainActor
+@Test func olderResponseDoesNotReplaceANewerSchedule() async throws {
+    let suiteName = "ResponseOrderTests-\(UUID().uuidString)"
+    let store = try #require(UserDefaults(suiteName: suiteName))
+    defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+    let today = PrayerDay.starting(at: Date().addingTimeInterval(-6 * 3600))
+    let tomorrow = PrayerDay.starting(at: Date().addingTimeInterval(18 * 3600))
+    let older = PrayerSchedule(prayerDays: [today], fridaySchedule: [])
+    let newer = PrayerSchedule(prayerDays: [today, tomorrow], fridaySchedule: [])
+    var cache = StoredDefault<PrayerSchedule?>(key: .prayerScheduleCache, defaultValue: nil, store: store)
+    cache.wrappedValue = older
+
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.protocolClasses = [HeldProtocol.self]
+    let provider = NetworkPrayerProvider(session: URLSession(configuration: configuration), cacheStore: store)
+    let settings = NotificationSettings(store: store)
+    let center = FakeNotificationCenter()
+    let viewModel = PrayerTimesViewModel(
+        provider: provider,
+        notificationSettings: settings,
+        notificationController: NotificationController(center: center, settingsStore: store)
+    )
+
+    settings.setEnabled(true, for: .isha)
+    viewModel.loadData()
+    try await waitUntil { HeldProtocol.requests.count == 1 }
+    settings.setEnabled(true, for: .fajr)
+    try await waitUntil { HeldProtocol.requests.count == 2 }
+
+    try HeldProtocol.requests[1].respond(with: newer)
+    try await waitUntil { center.prayers.count == 3 }
+    try HeldProtocol.requests[0].respond(with: older)
+    try await waitUntil { !viewModel.loading }
+    try await Task.sleep(for: .milliseconds(200))
+
+    #expect(viewModel.prayerDays.count == 2)
+    #expect(provider.cachedPrayerSchedule?.prayerDays.count == 2)
+    #expect(center.prayers.filter { $0 == .fajr }.count == 1)
+    #expect(center.prayers.filter { $0 == .isha }.count == 2)
 }
 
 struct WidgetTimelineTests {
@@ -201,6 +290,28 @@ private final class StalledProtocol: URLProtocol {
     override func stopLoading() { Self.stopped = true }
 }
 
+/// Holds each request until the test responds to it.
+private final class HeldProtocol: URLProtocol {
+    @MainActor static var requests: [HeldProtocol] = []
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        DispatchQueue.main.async { Self.requests.append(self) }
+    }
+    override func stopLoading() {}
+
+    func respond(with schedule: PrayerSchedule) throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let url = try #require(request.url)
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try encoder.encode(schedule))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
 private final class FakeRefreshTask: AppRefreshTask {
     var expirationHandler: (() -> Void)?
     var completions: [Bool] = []
@@ -222,4 +333,26 @@ private final class FakeNotificationCenter: PendingNotificationCenter {
     nonisolated func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {
         MainActor.assumeIsolated { identifiers.forEach { requests[$0] = nil } }
     }
+}
+
+/// Never answers a request for pending notifications until it's unblocked.
+@MainActor
+private final class BlockedNotificationCenter: PendingNotificationCenter {
+    private(set) var waiting: [CheckedContinuation<Void, Never>] = []
+    private var isBlocked = true
+
+    func unblock() {
+        isBlocked = false
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+
+    func pendingNotificationRequests() async -> [UNNotificationRequest] {
+        if isBlocked { await withCheckedContinuation { waiting.append($0) } }
+        return []
+    }
+    func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
+    func add(_ request: UNNotificationRequest) async throws {}
+    nonisolated func removePendingNotificationRequests(withIdentifiers identifiers: [String]) {}
 }

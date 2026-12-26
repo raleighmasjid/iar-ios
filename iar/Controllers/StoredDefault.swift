@@ -18,15 +18,17 @@ struct StoredDefault<T: Codable> {
     
     let key: DefaultKey
     let defaultValue: T
+    let store: UserDefaults
 
-    init(key: DefaultKey, defaultValue: T) {
+    init(key: DefaultKey, defaultValue: T, store: UserDefaults = .appGroup) {
         self.key = key
         self.defaultValue = defaultValue
+        self.store = store
     }
 
     var wrappedValue: T {
         get {
-            guard let data = sharedUserDefaults.object(forKey: key.rawValue) as? Data else {
+            guard let data = store.object(forKey: key.rawValue) as? Data else {
                 return defaultValue
             }
 
@@ -36,9 +38,12 @@ struct StoredDefault<T: Codable> {
         
         set {
             let data = try? JSONEncoder().encode(newValue)
-            sharedUserDefaults.set(data, forKey: key.rawValue)
+            store.set(data, forKey: key.rawValue)
         }
     }
 }
 
-fileprivate let sharedUserDefaults: UserDefaults = UserDefaults(suiteName: "group.com.lemosys.IARMasjid")!
+extension UserDefaults {
+    /// Shared by the app and the widget.
+    static let appGroup = UserDefaults(suiteName: "group.com.lemosys.IARMasjid")!
+}

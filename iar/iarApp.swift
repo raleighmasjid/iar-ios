@@ -11,6 +11,7 @@ import WidgetKit
 import FirebaseCore
 import FirebaseMessaging
 import UserNotifications
+import os
 
 @main
 struct iarApp: App {
@@ -35,7 +36,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil
     ) -> Bool {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundTaskIdentifier, using: .main) { bgTask in
-            self.handleAppRefresh(bgTask, provider: NetworkPrayerProvider(), scheduleNext: self.scheduleAppRefresh)
+            self.handleAppRefresh(bgTask, provider: NetworkPrayerProvider(), notificationController: .shared,
+                                  scheduleNext: self.scheduleAppRefresh)
         }
 
         scheduleAppRefresh()
@@ -116,21 +118,33 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
     
     @MainActor
-    func handleAppRefresh(_ task: AppRefreshTask, provider: PrayerProvider, scheduleNext: () -> Void) {
+    func handleAppRefresh(_ task: AppRefreshTask, provider: PrayerProvider,
+                          notificationController: NotificationController, scheduleNext: () -> Void) {
         // Schedule the next refresh first, so that it still happens if the app is terminated during this one.
         scheduleNext()
-        let refresh = Task {
-            let success = await refreshNotifications(provider: provider)
-            task.setTaskCompleted(success: success && !Task.isCancelled)
+        let isCompleted = OSAllocatedUnfairLock(initialState: false)
+        let complete = { (success: Bool) in
+            let isFirst = isCompleted.withLock { completed in
+                defer { completed = true }
+                return !completed
+            }
+            if isFirst { task.setTaskCompleted(success: success) }
         }
-        task.expirationHandler = { refresh.cancel() }
+        let refresh = Task {
+            complete(await refreshNotifications(provider: provider, notificationController: notificationController))
+        }
+        task.expirationHandler = {
+            refresh.cancel()
+            // Don't wait for the refresh to stop, since calls to the notification center can't be cancelled.
+            complete(false)
+        }
     }
 
     @MainActor
-    private func refreshNotifications(provider: PrayerProvider) async -> Bool {
+    private func refreshNotifications(provider: PrayerProvider, notificationController: NotificationController) async -> Bool {
         guard let schedule = try? await provider.fetchWithFallback(),
               !Task.isCancelled else { return false }
-        let result = await NotificationController.shared.scheduleNotifications(prayerDays: schedule.prayerDays)
+        let result = await notificationController.scheduleNotifications(prayerDays: schedule.prayerDays)
         WidgetCenter.shared.reloadAllTimelines()
         return result == .success
     }

@@ -16,10 +16,14 @@ protocol PrayerProvider: AnyObject {
 }
 
 class NetworkPrayerProvider: PrayerProvider {
-    let session = URLSession.shared
+    private let session: URLSession
 
-    @StoredDefault(key: .prayerScheduleCache, defaultValue: nil)
-    private(set) var cachedPrayerSchedule: PrayerSchedule?
+    @StoredDefault private(set) var cachedPrayerSchedule: PrayerSchedule?
+
+    init(session: URLSession = .shared, cacheStore: UserDefaults = .appGroup) {
+        self.session = session
+        _cachedPrayerSchedule = StoredDefault(key: .prayerScheduleCache, defaultValue: nil, store: cacheStore)
+    }
 
     @MainActor
     func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule {
@@ -27,6 +31,7 @@ class NetworkPrayerProvider: PrayerProvider {
             return cache
         }
 
+        let started = Date()
         let (data, response) = try await session.data(from: "https://raleighmasjid.org/API/app/prayer-schedule/")
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
@@ -35,7 +40,12 @@ class NetworkPrayerProvider: PrayerProvider {
         decoder.dateDecodingStrategy = .iso8601
         var schedule = try decoder.decode(PrayerSchedule.self, from: data)
         guard schedule.hasUpcomingPrayers else { throw URLError(.cannotParseResponse) }
-        schedule.cacheDate = Date()
+        // Requests can finish out of order, here or in the widget. If one that started later has already
+        // been saved, use its schedule instead of replacing it with this older one.
+        if let cache = cachedPrayerSchedule, let cacheDate = cache.cacheDate, cacheDate > started, cacheDate <= Date() {
+            return cache
+        }
+        schedule.cacheDate = started
         cachedPrayerSchedule = schedule
         return schedule
     }
