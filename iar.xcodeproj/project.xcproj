@@ -81,6 +81,11 @@
       ],
       "membership-exceptions": [
         {
+          "target": "iar",
+          "inclusions": [
+            "PrayerTimelineEntry.swift",
+          ],
+        }, {
           "target": "IARWidgetExtension",
           "exclusions": [
             "Info.plist",

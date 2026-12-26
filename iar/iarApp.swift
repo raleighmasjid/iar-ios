@@ -34,13 +34,8 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey : Any]? = nil
     ) -> Bool {
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundTaskIdentifier, using: nil) { bgTask in
-            let refresh = Task {
-                let success = await self.refreshNotifications()
-                self.scheduleAppRefresh()
-                bgTask.setTaskCompleted(success: success && !Task.isCancelled)
-            }
-            bgTask.expirationHandler = { refresh.cancel() }
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundTaskIdentifier, using: .main) { bgTask in
+            self.handleAppRefresh(bgTask, provider: NetworkPrayerProvider(), scheduleNext: self.scheduleAppRefresh)
         }
 
         scheduleAppRefresh()
@@ -121,11 +116,30 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
     
     @MainActor
-    func refreshNotifications() async -> Bool {
-        guard let schedule = try? await NetworkPrayerProvider().fetchWithFallback(),
+    func handleAppRefresh(_ task: AppRefreshTask, provider: PrayerProvider, scheduleNext: () -> Void) {
+        // Schedule the next refresh first, so that it still happens if the app is terminated during this one.
+        scheduleNext()
+        let refresh = Task {
+            let success = await refreshNotifications(provider: provider)
+            task.setTaskCompleted(success: success && !Task.isCancelled)
+        }
+        task.expirationHandler = { refresh.cancel() }
+    }
+
+    @MainActor
+    private func refreshNotifications(provider: PrayerProvider) async -> Bool {
+        guard let schedule = try? await provider.fetchWithFallback(),
               !Task.isCancelled else { return false }
         let result = await NotificationController.shared.scheduleNotifications(prayerDays: schedule.prayerDays)
         WidgetCenter.shared.reloadAllTimelines()
         return result == .success
     }
 }
+
+/// The parts of `BGTask` that a refresh uses, so tests can run one without the system.
+protocol AppRefreshTask: AnyObject {
+    var expirationHandler: (() -> Void)? { get set }
+    func setTaskCompleted(success: Bool)
+}
+
+extension BGTask: AppRefreshTask {}

@@ -10,8 +10,9 @@ import Combine
 
 protocol PrayerProvider: AnyObject {
     var cachedPrayerSchedule: PrayerSchedule? { get }
-    /// Fetches the schedule, or throws if it's unavailable. Use `fetchWithFallback()` to fall back to the cache.
-    func fetchPrayers() async throws -> PrayerSchedule
+    /// Returns the cached schedule if it's recent, otherwise fetches it. `forceRefresh` always fetches.
+    /// Throws if the fetch fails. Use `fetchWithFallback()` to fall back to an older cache.
+    func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule
 }
 
 class NetworkPrayerProvider: PrayerProvider {
@@ -21,8 +22,8 @@ class NetworkPrayerProvider: PrayerProvider {
     private(set) var cachedPrayerSchedule: PrayerSchedule?
 
     @MainActor
-    func fetchPrayers() async throws -> PrayerSchedule {
-        if let cache = cachedPrayerSchedule, cache.isValidCache, cache.hasUpcomingPrayers {
+    func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule {
+        if !forceRefresh, let cache = cachedPrayerSchedule, cache.isValidCache, cache.hasUpcomingPrayers {
             return cache
         }
 
@@ -44,7 +45,7 @@ extension PrayerProvider {
     @MainActor
     func fetchWithFallback() async throws -> PrayerSchedule {
         do {
-            return try await fetchPrayers()
+            return try await fetchPrayers(forceRefresh: false)
         } catch {
             guard !Task.isCancelled, let cache = cachedPrayerSchedule, cache.hasUpcomingPrayers else {
                 throw error

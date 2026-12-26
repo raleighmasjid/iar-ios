@@ -162,10 +162,16 @@ struct PrayerScreen: View {
             Text("Allow notifications in Settings to receive your selected prayer reminders.")
         }
         .alert("Unable to schedule notifications", isPresented: $viewModel.notificationsFailed) {
-            Button("Retry") { viewModel.retryNotifications() }
+            Button("Retry") { viewModel.scheduleNotificationsForUser() }
             Button("Dismiss", role: .cancel) {}
         } message: {
             Text("Some of your prayer reminders may not be delivered.")
+        }
+        .alert("Prayer times unavailable", isPresented: $viewModel.notificationTimesUnavailable) {
+            Button("Retry") { viewModel.scheduleNotificationsForUser() }
+            Button("Dismiss", role: .cancel) {}
+        } message: {
+            Text("Some of your prayer reminders can't be scheduled until new prayer times are loaded. Check your connection and try again.")
         }
         .overlay(alignment: .top) {
             stickyHeader

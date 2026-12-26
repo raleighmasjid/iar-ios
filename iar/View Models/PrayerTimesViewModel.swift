@@ -16,6 +16,7 @@ class PrayerTimesViewModel: ObservableObject {
     @Published var fridaySchedule: [FridayPrayer] = []
     @Published var notificationsDenied = false
     @Published var notificationsFailed = false
+    @Published var notificationTimesUnavailable = false
     @Published var error = false
     @Published var loading = false
     @Published var prayerDays: [PrayerDay] = []
@@ -25,13 +26,17 @@ class PrayerTimesViewModel: ObservableObject {
     private weak var timer: Timer?
 
     private let provider: PrayerProvider
+    private let notificationController: NotificationController
     private var sortedTimes: [PrayerTime] = []
 
     private var cancellables = Set<AnyCancellable>()
 
-    init(provider: PrayerProvider) {
+    init(provider: PrayerProvider,
+         notificationSettings: NotificationSettings = NotificationSettings(),
+         notificationController: NotificationController? = nil) {
         self.provider = provider
-        self.notificationSettings = NotificationSettings()
+        self.notificationSettings = notificationSettings
+        self.notificationController = notificationController ?? .shared
 
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -42,7 +47,11 @@ class PrayerTimesViewModel: ObservableObject {
         notificationSettings.didUpdate
             .sink { [weak self] change in
                 // Only prompt or warn in response to the user switching a prayer on.
-                self?.scheduleNotifications(userEnabled: change == .prayerEnabled)
+                if change == .prayerEnabled {
+                    self?.scheduleNotificationsForUser()
+                } else {
+                    self?.scheduleNotifications()
+                }
             }.store(in: &cancellables)
     }
     
@@ -69,7 +78,7 @@ class PrayerTimesViewModel: ObservableObject {
                 WidgetCenter.shared.reloadAllTimelines()
                 // Prompts when prayers are already enabled but permission was never decided,
                 // such as after restoring a backup to a new device.
-                await self.updateNotifications(requestPermission: true, showAlerts: false)
+                _ = await self.updateNotifications(requestPermission: true)
             } catch {
                 self.error = true
                 self.loading = false
@@ -77,15 +86,31 @@ class PrayerTimesViewModel: ObservableObject {
         }
     }
     
-    func retryNotifications() {
-        scheduleNotifications(userEnabled: true)
-    }
-
-    private func scheduleNotifications(userEnabled: Bool) {
+    /// Schedules notifications, asking for permission if needed and showing an alert if something goes wrong.
+    func scheduleNotificationsForUser() {
         Task {
             let backgroundTask = BackgroundTask()
             defer { backgroundTask.end() }
-            await updateNotifications(requestPermission: userEnabled, showAlerts: userEnabled)
+            var result = await updateNotifications(requestPermission: true)
+            if result == .timesUnavailable {
+                // The loaded schedule may just be out of date, so get a new one before showing an alert.
+                if let schedule = try? await provider.fetchPrayers(forceRefresh: true) {
+                    setPrayerData(schedule: schedule)
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
+                result = await updateNotifications(requestPermission: true)
+            }
+            notificationsDenied = result == .denied
+            notificationsFailed = result == .failed
+            notificationTimesUnavailable = result == .timesUnavailable
+        }
+    }
+
+    private func scheduleNotifications() {
+        Task {
+            let backgroundTask = BackgroundTask()
+            defer { backgroundTask.end() }
+            _ = await updateNotifications(requestPermission: false)
         }
     }
 
@@ -105,13 +130,7 @@ class PrayerTimesViewModel: ObservableObject {
         }
     }
 
-    private func updateNotifications(requestPermission: Bool, showAlerts: Bool) async {
-        let result = await NotificationController.shared.scheduleNotifications(
-            prayerDays: prayerDays, requestPermission: requestPermission
-        )
-        if showAlerts {
-            notificationsDenied = result == .denied
-            notificationsFailed = result == .failed
-        }
+    private func updateNotifications(requestPermission: Bool) async -> NotificationController.Result {
+        await notificationController.scheduleNotifications(prayerDays: prayerDays, requestPermission: requestPermission)
     }
 }

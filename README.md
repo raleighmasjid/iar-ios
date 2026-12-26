@@ -40,7 +40,7 @@ The tests run inside the app, so they need `GoogleService-Info.plist` too.
 | `IARNotificationServiceExtension` | Adds images to Firebase push notifications |
 | `IARTests` | Unit tests, written with Swift Testing |
 
-The widget compiles some of the app's source files directly. If it needs another file from `iar/`, add that file to the target in Xcode.
+The widget compiles some of the app's source files directly. If it needs another file from `iar/`, add that file to the target in Xcode. The app also compiles the widget's `PrayerTimelineEntry.swift`, so that the tests can reach it.
 
 ### Code layout
 
@@ -61,7 +61,7 @@ The app follows MVVM. Views observe view models, and view models get their data 
 
 The app loads data at launch, when it returns to the foreground and when the day changes. It shows cached data first, then requests new data if the cache is more than 5 minutes old.
 
-If the prayer schedule can't be fetched, the app and widget keep using the cached one as long as it still has upcoming prayers. The cache is in an app group, so the app and widget share it.
+If the prayer schedule can't be fetched, the app and widget keep using the cached one as long as it still has upcoming prayers. The cache is in an app group, so the app and widget share it. After a failed fetch, the widget asks to reload within an hour instead of waiting until its entries run out.
 
 Day boundaries and notification times use the masjid's time zone, `America/New_York`, through `Calendar.zonedCalendar`.
 
@@ -73,6 +73,8 @@ Prayer notifications are scheduled on the device and don't depend on push.
 - `NotificationController` compares those with what is pending and changes only what is different. Updates run one at a time.
 
 iOS allows 64 pending notifications per app. The app schedules the earliest prayers that fit, then adds a reminder to open the app 15 minutes after the last one. Notifications from other sources, such as Firebase, are left alone.
+
+When someone turns on a prayer that has no upcoming times, the app fetches a new schedule. If there are still no times, it shows a warning and keeps the other prayers scheduled.
 
 The schedule is updated whenever the app loads prayer times or a notification setting changes. A background refresh also updates it, at most about once a day, when iOS allows it.
 

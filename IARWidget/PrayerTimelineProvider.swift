@@ -34,7 +34,7 @@ struct PrayerTimelineProvider: TimelineProvider {
         Task {
             do {
                 let prayerSchedule = try await networkPrayerProvider.fetchWithFallback()
-                completion(Timeline(entries: PrayerTimelineEntry.entries(prayerSchedule: prayerSchedule), policy: .atEnd))
+                completion(PrayerTimelineEntry.timeline(prayerSchedule: prayerSchedule))
             } catch {
                 completion(Timeline(entries: [], policy: .after(Date().addingTimeInterval(60 * 5))))
             }

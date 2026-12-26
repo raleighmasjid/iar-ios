@@ -25,29 +25,26 @@ class NotificationSettings: ObservableObject {
     static let ishaKey = "ishaNotification"
     static let notificationTypeKey = "notificationType"
     
-    @AppStorage(NotificationSettings.fajrKey)
-    private(set) var fajr: Bool = false
-    
-    @AppStorage(NotificationSettings.shuruqKey)
-    private(set) var shuruq: Bool = false
-    
-    @AppStorage(NotificationSettings.dhuhrKey)
-    private(set) var dhuhr: Bool = false
-    
-    @AppStorage(NotificationSettings.asrKey)
-    private(set) var asr: Bool = false
-    
-    @AppStorage(NotificationSettings.maghribKey)
-    private(set) var maghrib: Bool = false
-    
-    @AppStorage(NotificationSettings.ishaKey)
-    private(set) var isha: Bool = false
-    
-    @AppStorage(NotificationSettings.notificationTypeKey)
-    var type: NotificationType = .saadAlghamidi {
+    @AppStorage private(set) var fajr: Bool
+    @AppStorage private(set) var shuruq: Bool
+    @AppStorage private(set) var dhuhr: Bool
+    @AppStorage private(set) var asr: Bool
+    @AppStorage private(set) var maghrib: Bool
+    @AppStorage private(set) var isha: Bool
+    @AppStorage var type: NotificationType {
         didSet {
             publisher.send(.typeChanged)
         }
+    }
+
+    init(store: UserDefaults = .standard) {
+        _fajr = AppStorage(wrappedValue: false, Self.fajrKey, store: store)
+        _shuruq = AppStorage(wrappedValue: false, Self.shuruqKey, store: store)
+        _dhuhr = AppStorage(wrappedValue: false, Self.dhuhrKey, store: store)
+        _asr = AppStorage(wrappedValue: false, Self.asrKey, store: store)
+        _maghrib = AppStorage(wrappedValue: false, Self.maghribKey, store: store)
+        _isha = AppStorage(wrappedValue: false, Self.ishaKey, store: store)
+        _type = AppStorage(wrappedValue: .saadAlghamidi, Self.notificationTypeKey, store: store)
     }
     
     var didUpdate: AnyPublisher<Change, Never> {
