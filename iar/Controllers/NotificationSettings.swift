@@ -12,7 +12,7 @@ import SwiftUI
 class NotificationSettings: ObservableObject {
     
     enum Change {
-        case prayerEnabled, prayerDisabled, typeChanged, permissionGranted
+        case prayerEnabled, prayerDisabled, typeChanged
     }
 
     private let publisher = PassthroughSubject<Change, Never>()
@@ -86,11 +86,6 @@ class NotificationSettings: ObservableObject {
         publisher.send(enabled ? .prayerEnabled : .prayerDisabled)
     }
 
-    /// Call after notification permission is granted outside of scheduling, so enabled prayers get scheduled.
-    func permissionGranted() {
-        publisher.send(.permissionGranted)
-    }
-    
     func boundValue(for prayer: Prayer) -> Binding<Bool> {
         Binding(
             get: {

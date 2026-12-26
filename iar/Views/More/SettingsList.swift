@@ -52,9 +52,7 @@ struct SettingsList: View {
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
             if await center.notificationSettings().authorizationStatus == .notDetermined {
-                if (try? await center.requestAuthorization(options: [.alert, .sound])) == true {
-                    notifications.permissionGranted()
-                }
+                _ = try? await center.requestAuthorization(options: [.alert, .sound])
             } else {
                 openURL(UIApplication.appSettingsURL)
             }

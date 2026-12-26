@@ -83,77 +83,44 @@ struct IARTests {
 struct PrayerNotificationTests {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func keepsEarliestUniqueRequestsAndReservesOtherSlots() {
-        let times = (1...80).reversed().map { day in
-            PrayerTime(prayer: .fajr, adhan: now.addingTimeInterval(Double(day) * 86400), iqamah: nil)
-        }
-        for reserved in [0, 2, 63, 64, 65] {
-            let result = PrayerNotification.upcoming(times + times, enabled: [.fajr],
-                                                     now: now, reserved: reserved)
-            #expect(result == Array(times.reversed().prefix(max(0, 63 - reserved))))
-        }
+    private func times(_ prayer: Prayer, days: Int) -> [PrayerTime] {
+        (1...days).map { PrayerTime(prayer: prayer, adhan: now.addingTimeInterval(Double($0) * 86400), iqamah: nil) }
     }
 
-    @Test func filtersByReminderTimeAndEnabledPrayer() {
+    @Test func keepsEarliestPrayersWithinTheLimit() {
+        let times = times(.fajr, days: 80)
+        let upcoming = PrayerNotification.upcoming(times.reversed(), enabled: [.fajr], now: now)
+        #expect(upcoming == Array(times.prefix(60)))
+    }
+
+    @Test func filtersByNotificationTimeAndEnabledPrayer() {
         let sunrise = PrayerTime(prayer: .shuruq, adhan: now.addingTimeInterval(1800), iqamah: nil)
         let fajr = PrayerTime(prayer: .fajr, adhan: now.addingTimeInterval(60), iqamah: nil)
         #expect(sunrise.notificationTime == now)
-        #expect(PrayerNotification.upcoming([sunrise, fajr], enabled: [.shuruq],
-                                            now: now, reserved: 0).isEmpty)
+        #expect(PrayerNotification.upcoming([sunrise, fajr], enabled: [.shuruq], now: now).isEmpty)
         #expect(PrayerNotification.upcoming([fajr, sunrise], enabled: [.fajr, .shuruq],
-                                            now: now.addingTimeInterval(-1), reserved: 0) == [sunrise, fajr])
+                                            now: now.addingTimeInterval(-1)) == [sunrise, fajr])
     }
 
-    @Test func reminderFollowsLastAlert() throws {
-        let times = (1...80).map { day in
-            PrayerTime(prayer: .shuruq, adhan: now.addingTimeInterval(Double(day) * 86400), iqamah: nil)
-        }
-        for count in [1, 80] {
-            let planned = PrayerNotification.upcoming(Array(times.prefix(count)), enabled: [.shuruq],
-                                                      now: now, reserved: 0)
-            let requests = PrayerNotification.requests(for: planned, notificationType: .silent)
-            #expect(requests.count == min(count, 63) + 1)
-            let reminder = try #require(requests.last)
-            #expect(reminder.identifier == PrayerNotification.reminderIdentifier)
-            #expect(reminder.content.sound == nil)
-            let trigger = try #require(reminder.trigger as? UNCalendarNotificationTrigger)
-            let last = try #require(planned.last)
-            #expect(trigger.dateComponents.date == last.notificationTime.addingTimeInterval(900))
-        }
+    @Test func reminderFollowsLastPrayer() throws {
+        let times = times(.shuruq, days: 3)
+        let requests = PrayerNotification.requests(for: times, notificationType: .silent)
+        #expect(requests.count == 4)
+        let reminder = try #require(requests.last)
+        #expect(reminder.identifier == PrayerNotification.reminderIdentifier)
+        #expect(reminder.content.sound == nil)
+        let trigger = try #require(reminder.trigger as? UNCalendarNotificationTrigger)
+        #expect(trigger.dateComponents.date == times[2].notificationTime.addingTimeInterval(900))
         #expect(PrayerNotification.requests(for: [], notificationType: .silent).isEmpty)
     }
 
-    @Test func recognizesExistingPrayerIdentifiers() {
-        for prayer in Prayer.allCases {
-            let time = PrayerTime(prayer: prayer, adhan: now, iqamah: nil)
-            #expect(PrayerNotification.prayer(for: time.notificationIdentifier) == prayer)
-        }
-        #expect(PrayerNotification.prayer(for: "community-event") == nil)
-    }
-
-    @Test func ownsCurrentRequests() {
+    @Test func ownsOnlyItsOwnRequests() {
         let times = Prayer.allCases.map { PrayerTime(prayer: $0, adhan: now, iqamah: nil) }
         let requests = PrayerNotification.requests(for: times, notificationType: .silent)
         #expect(requests.count == times.count + 1)
-        #expect(requests.allSatisfy(PrayerNotification.isOwned))
-    }
-
-    @Test func ownsLegacyPrayersButNotOtherUUIDRequests() {
-        func request(title: String = "", body: String, id: String = UUID().uuidString) -> UNNotificationRequest {
-            let content = UNMutableNotificationContent()
-            content.title = title
-            content.body = body
-            let trigger = UNCalendarNotificationTrigger(dateMatching: DateComponents(hour: 5), repeats: false)
-            return UNNotificationRequest(identifier: id, content: content, trigger: trigger)
-        }
-        let legacyBodies: [(String, Prayer)] = [("Fajr", .fajr), ("Shuruq is in 30 minutes", .shuruq), ("Dhuhr", .dhuhr),
-                                                ("Asr", .asr), ("Maghrib", .maghrib), ("Isha", .isha)]
-        for (body, prayer) in legacyBodies {
-            #expect(PrayerNotification.prayer(for: request(body: body)) == prayer)
-        }
-        #expect(!PrayerNotification.isOwned(request(body: "Community dinner tonight")))
-        #expect(!PrayerNotification.isOwned(request(title: "Reminder", body: "Fajr")))
-        #expect(!PrayerNotification.isOwned(request(body: "Fajr", id: "community-event")))
+        #expect(requests.map(\.identifier).allSatisfy(PrayerNotification.isOwned))
+        #expect(!PrayerNotification.isOwned(UUID().uuidString))
+        #expect(!PrayerNotification.isOwned("community-event"))
     }
 }
 

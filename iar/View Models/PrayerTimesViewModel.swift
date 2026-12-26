@@ -27,7 +27,6 @@ class PrayerTimesViewModel: ObservableObject {
 
     private let provider: PrayerProvider
     private let notificationController: NotificationController
-    private var sortedTimes: [PrayerTime] = []
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -118,19 +117,19 @@ class PrayerTimesViewModel: ObservableObject {
         prayerDays = schedule.prayerDays
             .filter { Calendar.zonedCalendar.compare(Date(), to: $0.date, toGranularity: .day) != .orderedDescending }
         fridaySchedule = schedule.fridaySchedule
-        sortedTimes = prayerDays.flatMap(\.prayerTimes).sorted(comparingKeyPath: \.adhan)
         updateNextPrayer()
     }
 
     private func updateNextPrayer() {
         let now = Date()
-        let newUpcoming = sortedTimes.first { $0.adhan > now }
+        let newUpcoming = prayerDays.flatMap(\.prayerTimes).first { $0.adhan > now }
         if newUpcoming != upcoming {
             upcoming = newUpcoming
         }
     }
 
     private func updateNotifications(requestPermission: Bool) async -> NotificationController.Result {
-        await notificationController.scheduleNotifications(prayerDays: prayerDays, requestPermission: requestPermission)
+        await notificationController.scheduleNotifications(prayerDays: prayerDays, settings: notificationSettings,
+                                                           requestPermission: requestPermission)
     }
 }

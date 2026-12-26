@@ -33,13 +33,8 @@ class NetworkPrayerProvider: PrayerProvider {
 
     /// The most recent schedule saved by the app or the widget.
     var cachedPrayerSchedule: PrayerSchedule? {
-        let now = Date()
-        func savedDate(_ schedule: PrayerSchedule) -> Date {
-            // A date in the future means the clock was changed, so prefer any other schedule.
-            guard let date = schedule.cacheDate, date <= now else { return .distantPast }
-            return date
-        }
-        return [appSchedule, widgetSchedule].compactMap { $0 }.max { savedDate($0) < savedDate($1) }
+        [appSchedule, widgetSchedule].compactMap { $0 }
+            .max { ($0.cacheDate ?? .distantPast) < ($1.cacheDate ?? .distantPast) }
     }
 
     @MainActor
@@ -57,9 +52,8 @@ class NetworkPrayerProvider: PrayerProvider {
         decoder.dateDecodingStrategy = .iso8601
         var schedule = try decoder.decode(PrayerSchedule.self, from: data)
         guard schedule.hasUpcomingPrayers else { throw URLError(.cannotParseResponse) }
-        // Requests can finish out of order. If one that started later has already been saved, use its
-        // schedule instead of this older one.
-        if let cache = cachedPrayerSchedule, let cacheDate = cache.cacheDate, cacheDate > started, cacheDate <= Date() {
+        // Requests can finish out of order, so keep the schedule from one that started after this one.
+        if let cache = cachedPrayerSchedule, cache.isValidCache, let cacheDate = cache.cacheDate, cacheDate > started {
             return cache
         }
         schedule.cacheDate = started
@@ -78,7 +72,7 @@ extension PrayerProvider {
         do {
             return try await fetchPrayers(forceRefresh: false)
         } catch {
-            guard !Task.isCancelled, let cache = cachedPrayerSchedule, cache.hasUpcomingPrayers else {
+            guard let cache = cachedPrayerSchedule, cache.hasUpcomingPrayers else {
                 throw error
             }
             return cache

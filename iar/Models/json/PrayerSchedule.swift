@@ -24,8 +24,8 @@ struct PrayerSchedule: Codable {
         }
         let cacheInterval = Date().timeIntervalSince(cacheTimestamp)
         
-        // 5 minute cache lifetime
-        return cacheInterval < 5 * 60
+        // 5 minute cache lifetime. A negative interval means the device's clock was changed.
+        return (0..<5 * 60).contains(cacheInterval)
     }
 
     var hasUpcomingPrayers: Bool {

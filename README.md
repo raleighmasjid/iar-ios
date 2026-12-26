@@ -70,9 +70,9 @@ Day boundaries and notification times use the masjid's time zone, `America/New_Y
 Prayer notifications are scheduled on the device and don't depend on push.
 
 - `PrayerNotification` builds the requests and recognizes the ones the app already scheduled.
-- `NotificationController` compares those with what is pending and changes only what is different. Updates run one at a time.
+- `NotificationController` removes outdated requests, then adds the current ones, which replace any with the same identifier. Updates run one at a time.
 
-iOS allows 64 pending notifications per app. The app schedules the earliest prayers that fit, then adds a reminder to open the app 15 minutes after the last one. Notifications from other sources, such as Firebase, are left alone.
+iOS allows 64 pending notifications per app. The app schedules up to 60 of the earliest prayers, then adds a reminder to open the app 15 minutes after the last one. Notifications from other sources, such as Firebase, are left alone.
 
 When someone turns on a prayer that has no upcoming times, the app fetches a new schedule. If there are still no times, it shows a warning and keeps the other prayers scheduled.
 
