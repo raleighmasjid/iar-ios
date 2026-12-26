@@ -33,3 +33,24 @@ struct PrayerSchedule: Codable {
         return prayerDays.contains { $0.adhan.isha > now }
     }
 }
+
+extension PrayerSchedule {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        prayerDays = try container.decode([PrayerDay].self, forKey: .prayerDays)
+        fridaySchedule = try container.decode([FridayEntry].self, forKey: .fridaySchedule).compactMap(\.prayer)
+        cacheDate = try container.decodeIfPresent(Date.self, forKey: .cacheDate)
+    }
+
+    /// Skips Friday prayers at campuses this version doesn't know about, so that adding a campus
+    /// to the API doesn't stop the rest of the schedule from loading.
+    private struct FridayEntry: Decodable {
+        let prayer: FridayPrayer?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: FridayPrayer.CodingKeys.self)
+            let campus = try container.decode(String.self, forKey: .campus)
+            prayer = Campus(rawValue: campus) == nil ? nil : try FridayPrayer(from: decoder)
+        }
+    }
+}

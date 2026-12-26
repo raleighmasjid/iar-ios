@@ -156,3 +156,59 @@ struct PrayerNotificationTests {
         #expect(!PrayerNotification.isOwned(request(body: "Fajr", id: "community-event")))
     }
 }
+
+struct PrayerScheduleTests {
+    private func decode(fridaySchedule: String) throws -> PrayerSchedule {
+        let json = """
+        {
+          "prayer_days": [{
+            "date": "2026-12-25T00:00:00-05:00",
+            "hijri": { "day": 16, "month": "Rajab", "month_numeric": 7, "year": 1448 },
+            "adhan": {
+              "fajr": "2026-12-25T06:07:00-05:00", "shuruq": "2026-12-25T07:23:00-05:00",
+              "dhuhr": "2026-12-25T12:16:00-05:00", "asr": "2026-12-25T14:49:00-05:00",
+              "maghrib": "2026-12-25T17:07:00-05:00", "isha": "2026-12-25T18:23:00-05:00"
+            },
+            "iqamah": {
+              "fajr": "2026-12-25T06:30:00-05:00", "dhuhr": "2026-12-25T13:35:00-05:00",
+              "asr": "2026-12-25T15:30:00-05:00", "maghrib": "2026-12-25T17:17:00-05:00",
+              "isha": "2026-12-25T19:30:00-05:00", "taraweeh": null
+            }
+          }],
+          "friday_schedule": [\(fridaySchedule)]
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode(PrayerSchedule.self, from: Data(json.utf8))
+    }
+
+    private func fridayPrayer(campus: String) -> String {
+        """
+        { "title": "Title", "shift_name": "1st Shift", "time": "11:30", "campus": "\(campus)",
+          "speaker": "Speaker", "description": "Description", "image_url": "https://example.com/image.jpg" }
+        """
+    }
+
+    @Test func skipsFridayPrayersAtUnknownCampuses() throws {
+        let entries = ["atwater", "new-campus", "page"].map(fridayPrayer).joined(separator: ",")
+        let schedule = try decode(fridaySchedule: entries)
+        #expect(schedule.prayerDays.count == 1)
+        #expect(schedule.fridaySchedule.map(\.campus) == [.atwater, .page])
+    }
+
+    @Test func rejectsMalformedFridayPrayers() {
+        #expect(throws: DecodingError.self) {
+            try decode(fridaySchedule: #"{ "campus": "atwater" }"#)
+        }
+    }
+
+    @Test func roundTripsThroughTheCache() throws {
+        var schedule = try decode(fridaySchedule: fridayPrayer(campus: "page"))
+        schedule.cacheDate = Date(timeIntervalSince1970: 1_800_000_000)
+        let cached = try JSONDecoder().decode(PrayerSchedule.self, from: JSONEncoder().encode(schedule))
+        #expect(cached.prayerDays == schedule.prayerDays)
+        #expect(cached.fridaySchedule == schedule.fridaySchedule)
+        #expect(cached.cacheDate == schedule.cacheDate)
+    }
+}
