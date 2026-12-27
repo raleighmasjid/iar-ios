@@ -114,13 +114,14 @@ struct PrayerNotificationTests {
         #expect(PrayerNotification.requests(for: [], notificationType: .silent).isEmpty)
     }
 
-    @Test func ownsOnlyItsOwnRequests() {
-        let times = Prayer.allCases.map { PrayerTime(prayer: $0, adhan: now, iqamah: nil) }
-        let requests = PrayerNotification.requests(for: times, notificationType: .silent)
-        #expect(requests.count == times.count + 1)
-        #expect(requests.map(\.identifier).allSatisfy(PrayerNotification.isOwned))
-        #expect(!PrayerNotification.isOwned(UUID().uuidString))
-        #expect(!PrayerNotification.isOwned("community-event"))
+    @Test func recognizesOnlyPrayerIdentifiers() {
+        for prayer in Prayer.allCases {
+            let time = PrayerTime(prayer: prayer, adhan: now, iqamah: nil)
+            #expect(PrayerNotification.prayer(for: time.notificationIdentifier) == prayer)
+        }
+        for other in [UUID().uuidString, "community-breakfast-Fajr", "2026-new-year-Fajr", "2026-12-26-Breakfast"] {
+            #expect(PrayerNotification.prayer(for: other) == nil)
+        }
     }
 }
 

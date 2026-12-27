@@ -8,7 +8,6 @@
 import Foundation
 import Testing
 import UserNotifications
-import WidgetKit
 @testable import IAR
 
 /// Runs the real provider, view model and notification controller with a fake network, notification
@@ -54,28 +53,34 @@ final class ScheduleRefreshTests {
     }
 
     private func loadOffline() async throws {
-        viewModel.loadData()
+        let load = viewModel.loadData()
         try await request(0).fail()
-        try await waitUntil { !viewModel.loading }
+        await load.value
+    }
+
+    private func schedule(_ schedule: PrayerSchedule, requestPermission: Bool = false) async -> NotificationController.Result {
+        await controller.scheduleNotifications(prayerDays: schedule.prayerDays, settings: settings,
+                                               requestPermission: requestPermission)
     }
 
     // MARK: Background refresh
 
     @Test func expirationStopsAStalledRequest() async throws {
         let task = FakeRefreshTask()
-        AppDelegate().handleAppRefresh(task, provider: provider, notificationController: controller)
+        let refresh = AppDelegate().handleAppRefresh(task, provider: provider, notificationController: controller)
         let request = try await request(0)
         #expect(task.completions.isEmpty)
 
         task.expirationHandler?()
         try await waitUntil { request.isStopped }
+        await refresh.value
         #expect(task.completions == [false])
     }
 
     @Test func expirationDoesNotWaitForNotifications() async throws {
         center.isBlocked = true
         let task = FakeRefreshTask()
-        AppDelegate().handleAppRefresh(task, provider: provider, notificationController: controller)
+        let refresh = AppDelegate().handleAppRefresh(task, provider: provider, notificationController: controller)
         try await request(0).respond(with: todayOnly)
         try await waitUntil { !center.waiting.isEmpty }
         #expect(task.completions.isEmpty)
@@ -84,7 +89,7 @@ final class ScheduleRefreshTests {
         try await waitUntil { task.completions == [false] }
 
         center.unblock()
-        try await Task.sleep(for: .milliseconds(200))
+        await refresh.value
         #expect(task.completions == [false])
     }
 
@@ -94,7 +99,7 @@ final class ScheduleRefreshTests {
         try await loadOffline()
         settings.setEnabled(true, for: .fajr)
         try await request(1).fail()
-        try await waitUntil { viewModel.notificationTimesUnavailable }
+        try await waitUntil { viewModel.notificationAlert == .timesUnavailable }
         #expect(center.prayers.isEmpty)
     }
 
@@ -105,46 +110,69 @@ final class ScheduleRefreshTests {
 
         settings.setEnabled(true, for: .fajr)
         try await request(1).fail()
-        try await waitUntil { viewModel.notificationTimesUnavailable }
+        try await waitUntil { viewModel.notificationAlert == .timesUnavailable }
         #expect(center.prayers == ["Isha"])
 
         viewModel.scheduleNotificationsForUser()
         try await request(2).respond(with: throughTomorrow)
-        try await waitUntil { !viewModel.notificationTimesUnavailable }
+        try await waitUntil { viewModel.notificationAlert == nil }
         #expect(center.prayers == ["Fajr", "Isha", "Isha"])
     }
 
     // MARK: Pending notifications
 
     @Test func changesOnlyPrayerNotifications() async throws {
-        let other = UUID().uuidString
+        let other = "community-breakfast-Fajr"
         try await center.add(UNNotificationRequest(identifier: other, content: UNNotificationContent(), trigger: nil))
         settings.setEnabled(true, for: .fajr)
         settings.setEnabled(true, for: .isha)
-        #expect(await controller.scheduleNotifications(prayerDays: throughTomorrow.prayerDays, settings: settings) == .success)
+        #expect(await schedule(throughTomorrow) == .success)
         #expect(center.prayers == ["Fajr", "Isha", "Isha"])
 
         settings.setEnabled(false, for: .isha)
         settings.type = .silent
-        #expect(await controller.scheduleNotifications(prayerDays: throughTomorrow.prayerDays, settings: settings) == .success)
+        #expect(await schedule(throughTomorrow) == .success)
         #expect(center.prayers == ["Fajr"])
         #expect(center.requests.values.allSatisfy { $0.content.sound == nil })
 
         settings.setEnabled(false, for: .fajr)
-        #expect(await controller.scheduleNotifications(prayerDays: throughTomorrow.prayerDays, settings: settings) == .success)
+        #expect(await schedule(throughTomorrow) == .success)
         #expect(Array(center.requests.keys) == [other])
+    }
+
+    @Test func incompleteScheduleKeepsEnabledPrayers() async {
+        settings.setEnabled(true, for: .fajr)
+        #expect(await schedule(throughTomorrow) == .success)
+        #expect(await schedule(todayOnly) == .timesUnavailable)
+        #expect(center.prayers == ["Fajr"])
+
+        settings.setEnabled(false, for: .fajr)
+        #expect(await schedule(todayOnly) == .success)
+        #expect(center.requests.isEmpty)
     }
 
     @Test func reportsNotificationsThatCannotBeAdded() async {
         center.addError = CocoaError(.featureUnsupported)
         settings.setEnabled(true, for: .isha)
-        #expect(await controller.scheduleNotifications(prayerDays: todayOnly.prayerDays, settings: settings) == .failed)
+        #expect(await schedule(todayOnly) == .failed)
+    }
+
+    @Test func distinguishesPermissionDeniedFromAnError() async {
+        settings.setEnabled(true, for: .isha)
+        center.authorization = .notDetermined
+        #expect(await schedule(todayOnly) == .permissionUndecided)
+
+        center.permission = .success(false)
+        #expect(await schedule(todayOnly, requestPermission: true) == .denied)
+
+        center.permission = .failure(CocoaError(.featureUnsupported))
+        #expect(await schedule(todayOnly, requestPermission: true) == .failed)
     }
 
     // MARK: Out-of-order responses
 
     @Test func olderResponseDoesNotReplaceANewerSchedule() async throws {
-        viewModel.loadData()
+        let load = viewModel.loadData()
         settings.setEnabled(true, for: .isha)
         let older = try await request(0)
         settings.setEnabled(true, for: .fajr)
@@ -152,8 +180,7 @@ final class ScheduleRefreshTests {
         try await waitUntil { center.prayers.count == 3 }
 
         try older.respond(with: todayOnly)
-        try await waitUntil { !viewModel.loading }
-        try await Task.sleep(for: .milliseconds(200))
+        await load.value
         #expect(FakeServer.requests.count == 2)
         expectTomorrowSurvived()
     }
@@ -176,40 +203,59 @@ final class ScheduleRefreshTests {
         _ = try await widgetFetch.value
         #expect(interruptions == 1)
 
-        viewModel.loadData()
         settings.setEnabled(true, for: .fajr)
         settings.setEnabled(true, for: .isha)
-        try await waitUntil { center.prayers.count == 3 }
+        await viewModel.loadData().value
         #expect(FakeServer.requests.count == 1)
         expectTomorrowSurvived()
     }
 
     private func expectTomorrowSurvived() {
-        #expect(!viewModel.notificationTimesUnavailable)
+        #expect(viewModel.notificationAlert == nil)
         #expect(viewModel.prayerDays.count == 2)
         #expect(provider.cachedPrayerSchedule?.prayerDays.count == 2)
         #expect(center.prayers == ["Fajr", "Isha", "Isha"])
     }
+
+    // MARK: Saved schedules
+
+    @Test func fallsBackToAnOlderScheduleThatStillHasPrayers() async throws {
+        var app = throughTomorrow
+        app.cacheDate = Date().addingTimeInterval(-4 * 3600)
+        saveFromApp(app)
+        var widget = StoredDefault<PrayerSchedule?>(key: .widgetPrayerScheduleCache, defaultValue: nil, store: store)
+        widget.wrappedValue = .starting(hoursAgo: 12, days: 1, cacheDate: Date().addingTimeInterval(-3 * 3600))
+
+        let fetch = Task { try await provider.fetchWithFallback() }
+        try await request(0).fail()
+        #expect(try await fetch.value.prayerDays.count == 2)
+    }
 }
 
-struct WidgetTimelineTests {
-    @Test func freshScheduleReloadsAtItsEnd() {
-        let schedule = PrayerSchedule.starting(hoursAgo: 6, days: 3, cacheDate: Date())
-        #expect(PrayerTimelineEntry.timeline(prayerSchedule: schedule).policy == .atEnd)
+struct SavedScheduleTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func widgetRetriesOnlyAnOlderSchedule() {
+        func retry(cacheAge: TimeInterval, hoursAgo: Double = 6) -> Date? {
+            PrayerSchedule.starting(hoursAgo: hoursAgo, days: 1, cacheDate: now.addingTimeInterval(-cacheAge), now: now)
+                .widgetRetryDate(now: now)
+        }
+        #expect(retry(cacheAge: 60) == nil)
+        #expect(retry(cacheAge: 3600) == now.addingTimeInterval(3600))
+        // The last prayer is in half an hour.
+        #expect(retry(cacheAge: 3600, hoursAgo: 9.5) == now.addingTimeInterval(1800))
     }
 
-    @Test func staleScheduleKeepsEntriesAndRetriesInAnHour() {
-        let now = Date()
-        let schedule = PrayerSchedule.starting(hoursAgo: 6, days: 3, cacheDate: now.addingTimeInterval(-3600))
-        let timeline = PrayerTimelineEntry.timeline(prayerSchedule: schedule, now: now)
-        #expect(timeline.entries.count > 12)
-        #expect(timeline.policy == .after(now.addingTimeInterval(3600)))
+    @Test func futureCacheDateIsNotValid() {
+        #expect(PrayerSchedule.starting(hoursAgo: 6, days: 1, cacheDate: now, now: now).isValidCache(at: now))
+        #expect(!PrayerSchedule.starting(hoursAgo: 6, days: 1, cacheDate: now.addingTimeInterval(60), now: now).isValidCache(at: now))
     }
 
-    @Test func staleScheduleRetriesByItsLastPrayer() {
-        let schedule = PrayerSchedule.starting(hoursAgo: 9.5, days: 1, cacheDate: .distantPast)
-        let isha = schedule.prayerDays[0].adhan.isha
-        #expect(PrayerTimelineEntry.timeline(prayerSchedule: schedule).policy == .after(isha))
+    @Test func decodesDaysInOrder() throws {
+        let schedule = PrayerSchedule.starting(hoursAgo: 6, days: 3)
+        let reversed = PrayerSchedule(prayerDays: schedule.prayerDays.reversed(), fridaySchedule: [])
+        let decoded = try JSONDecoder().decode(PrayerSchedule.self, from: JSONEncoder().encode(reversed))
+        #expect(decoded.prayerDays == schedule.prayerDays)
     }
 }
 
@@ -228,13 +274,13 @@ private func waitUntil(_ condition: () -> Bool) async throws {
 
 private extension PrayerSchedule {
     /// Each day's prayers are two hours apart. The first Fajr was `hoursAgo`.
-    static func starting(hoursAgo: Double, days: Int, cacheDate: Date? = nil) -> PrayerSchedule {
+    static func starting(hoursAgo: Double, days: Int, cacheDate: Date? = nil, now: Date = Date()) -> PrayerSchedule {
         let prayerDays = (0..<days).map { day in
             func time(_ index: Double) -> Date {
-                Date().addingTimeInterval((Double(day) * 24 - hoursAgo + index * 2) * 3600)
+                now.addingTimeInterval((Double(day) * 24 - hoursAgo + index * 2) * 3600)
             }
             return PrayerDay(
-                date: max(time(0), Date()),
+                date: max(time(0), now),
                 hijri: HijriComponents(monthName: "Rajab", day: 16, year: 1448, month: 7),
                 adhan: AdhanSchedule(fajr: time(0), shuruq: time(1), dhuhr: time(2), asr: time(3), maghrib: time(4), isha: time(5)),
                 iqamah: IqamahSchedule(fajr: time(0), dhuhr: time(2), asr: time(3), maghrib: time(4), isha: time(5), taraweeh: nil)
@@ -295,6 +341,9 @@ private final class FakeRefreshTask: AppRefreshTask {
 private final class FakeNotificationCenter: PendingNotificationCenter {
     private(set) var requests: [String: UNNotificationRequest] = [:]
     var addError: Error?
+    var authorization = UNAuthorizationStatus.authorized
+    /// The answer when the user is asked for permission.
+    var permission: Result<Bool, Error> = .success(true)
 
     /// While blocked, asking for pending notifications doesn't return.
     var isBlocked = false
@@ -312,8 +361,8 @@ private final class FakeNotificationCenter: PendingNotificationCenter {
         return requests.values.map(\.content.body).filter(names.contains).sorted()
     }
 
-    func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
-    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { true }
+    func authorizationStatus() async -> UNAuthorizationStatus { authorization }
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { try permission.get() }
     func pendingNotificationRequests() async -> [UNNotificationRequest] {
         if isBlocked { await withCheckedContinuation { waiting.append($0) } }
         return Array(requests.values)

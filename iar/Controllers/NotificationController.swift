@@ -41,23 +41,30 @@ final class NotificationController {
 
     private func update(prayerDays: [PrayerDay], settings: NotificationSettings, requestPermission: Bool) async -> Result {
         let enabled = Prayer.allCases.filter { settings.isEnabled(for: $0) }
-        let times = PrayerNotification.upcoming(prayerDays.flatMap(\.prayerTimes), enabled: enabled, now: Date())
-        let requests = PrayerNotification.requests(for: times, notificationType: settings.type)
 
-        let current = Set(requests.map(\.identifier))
-        let outdated = await center.pendingNotificationRequests().map(\.identifier)
-            .filter { PrayerNotification.isOwned($0) && !current.contains($0) }
-        center.removePendingNotificationRequests(withIdentifiers: outdated)
+        // Leave enabled prayers alone even if they aren't in the schedule, since it may be incomplete.
+        let disabled = await center.pendingNotificationRequests().map(\.identifier).filter { identifier in
+            guard let prayer = PrayerNotification.prayer(for: identifier) else {
+                return enabled.isEmpty && identifier == PrayerNotification.reminderIdentifier
+            }
+            return !enabled.contains(prayer)
+        }
+        center.removePendingNotificationRequests(withIdentifiers: disabled)
         guard !enabled.isEmpty else { return .success }
 
         if !requestPermission, await center.authorizationStatus() == .notDetermined {
             return .permissionUndecided
         }
-        // Only prompts the first time. After that, it returns the user's earlier choice.
-        guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return .denied }
+        do {
+            // Only prompts the first time. After that, it returns the user's earlier choice.
+            guard try await center.requestAuthorization(options: [.alert, .sound]) else { return .denied }
+        } catch {
+            return .failed
+        }
 
+        let times = PrayerNotification.upcoming(prayerDays.flatMap(\.prayerTimes), enabled: enabled, now: Date())
         var failed = false
-        for request in requests {
+        for request in PrayerNotification.requests(for: times, notificationType: settings.type) {
             do {
                 // Replaces any pending request with the same identifier.
                 try await center.add(request)

@@ -42,9 +42,11 @@ enum PrayerNotification {
         return prayers + [reminder]
     }
 
-    /// Whether the app scheduled the request with this identifier. Firebase can schedule its own.
-    static func isOwned(_ identifier: String) -> Bool {
-        identifier == reminderIdentifier || Prayer.allCases.contains { identifier.hasSuffix("-\($0.title)") }
+    /// The prayer that a request from this app is for. Reads the format of `PrayerTime.notificationIdentifier`.
+    static func prayer(for identifier: String) -> Prayer? {
+        let parts = identifier.split(separator: "-")
+        guard parts.count == 4, parts.prefix(3).allSatisfy({ Int($0) != nil }) else { return nil }
+        return Prayer.allCases.first { $0.title == parts[3] }
     }
 
     private static func request(identifier: String, body: String, sound: UNNotificationSound?,

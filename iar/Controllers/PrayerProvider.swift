@@ -9,6 +9,7 @@ import Foundation
 import Combine
 
 protocol PrayerProvider: AnyObject {
+    /// A saved schedule that still has upcoming prayers.
     var cachedPrayerSchedule: PrayerSchedule? { get }
     /// Returns the cached schedule if it's recent, otherwise fetches it. `forceRefresh` always fetches.
     /// Throws if the fetch fails. Use `fetchWithFallback()` to fall back to an older cache.
@@ -31,15 +32,16 @@ class NetworkPrayerProvider: PrayerProvider {
         _widgetSchedule = StoredDefault(key: .widgetPrayerScheduleCache, defaultValue: nil, store: cacheStore)
     }
 
-    /// The most recent schedule saved by the app or the widget.
+    /// The most recent schedule saved by the app or the widget that still has upcoming prayers.
     var cachedPrayerSchedule: PrayerSchedule? {
         [appSchedule, widgetSchedule].compactMap { $0 }
+            .filter(\.hasUpcomingPrayers)
             .max { ($0.cacheDate ?? .distantPast) < ($1.cacheDate ?? .distantPast) }
     }
 
     @MainActor
     func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule {
-        if !forceRefresh, let cache = cachedPrayerSchedule, cache.isValidCache, cache.hasUpcomingPrayers {
+        if !forceRefresh, let cache = cachedPrayerSchedule, cache.isValidCache() {
             return cache
         }
 
@@ -53,7 +55,7 @@ class NetworkPrayerProvider: PrayerProvider {
         var schedule = try decoder.decode(PrayerSchedule.self, from: data)
         guard schedule.hasUpcomingPrayers else { throw URLError(.cannotParseResponse) }
         // Requests can finish out of order, so keep the schedule from one that started after this one.
-        if let cache = cachedPrayerSchedule, cache.isValidCache, let cacheDate = cache.cacheDate, cacheDate > started {
+        if let cache = cachedPrayerSchedule, cache.isValidCache(), let cacheDate = cache.cacheDate, cacheDate > started {
             return cache
         }
         schedule.cacheDate = started
@@ -72,9 +74,7 @@ extension PrayerProvider {
         do {
             return try await fetchPrayers(forceRefresh: false)
         } catch {
-            guard let cache = cachedPrayerSchedule, cache.hasUpcomingPrayers else {
-                throw error
-            }
+            guard let cache = cachedPrayerSchedule else { throw error }
             return cache
         }
     }

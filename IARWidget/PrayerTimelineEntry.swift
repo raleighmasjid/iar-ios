@@ -82,15 +82,9 @@ struct PrayerTimelineEntry: TimelineEntry {
         return entries.filter { $0.nextPrayer.adhan > Date() }
     }
     
-    static func timeline(prayerSchedule: PrayerSchedule, now: Date = Date()) -> Timeline<PrayerTimelineEntry> {
-        let entries = entries(prayerSchedule: prayerSchedule)
-        // An older schedule means the fetch failed. Try again in an hour, or sooner if the last entry
-        // runs out first. WidgetKit limits daily reloads, so retrying more often could use them up.
-        guard !prayerSchedule.isValidCache, let last = entries.last else {
-            return Timeline(entries: entries, policy: .atEnd)
-        }
-        let retry = min(now.addingTimeInterval(60 * 60), last.nextPrayer.adhan)
-        return Timeline(entries: entries, policy: .after(retry))
+    static func timeline(prayerSchedule: PrayerSchedule) -> Timeline<PrayerTimelineEntry> {
+        let policy: TimelineReloadPolicy = prayerSchedule.widgetRetryDate().map { .after($0) } ?? .atEnd
+        return Timeline(entries: entries(prayerSchedule: prayerSchedule), policy: policy)
     }
 
     static func snapshot(prayerSchedule: PrayerSchedule) -> PrayerTimelineEntry {

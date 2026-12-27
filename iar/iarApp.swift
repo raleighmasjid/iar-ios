@@ -118,7 +118,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     }
     
     @MainActor
-    func handleAppRefresh(_ task: AppRefreshTask, provider: PrayerProvider, notificationController: NotificationController) {
+    @discardableResult
+    func handleAppRefresh(_ task: AppRefreshTask, provider: PrayerProvider,
+                          notificationController: NotificationController) -> Task<Void, Never> {
         var isCompleted = false
         func complete(success: Bool) {
             guard !isCompleted else { return }
@@ -135,6 +137,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
             // Don't wait for the refresh to stop, since calls to the notification center can't be cancelled.
             Task { @MainActor in complete(success: false) }
         }
+        return refresh
     }
 
     @MainActor

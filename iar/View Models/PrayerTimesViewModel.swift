@@ -10,13 +10,16 @@ import SwiftUI
 import Combine
 import WidgetKit
 
+/// A problem scheduling notifications that the user should know about.
+enum NotificationAlert {
+    case denied, failed, timesUnavailable
+}
+
 @MainActor
 class PrayerTimesViewModel: ObservableObject {
     @Published var upcoming: PrayerTime?
     @Published var fridaySchedule: [FridayPrayer] = []
-    @Published var notificationsDenied = false
-    @Published var notificationsFailed = false
-    @Published var notificationTimesUnavailable = false
+    @Published var notificationAlert: NotificationAlert?
     @Published var error = false
     @Published var loading = false
     @Published var prayerDays: [PrayerDay] = []
@@ -62,12 +65,13 @@ class PrayerTimesViewModel: ObservableObject {
         return prayerDays[safe: offset]
     }
     
-    func loadData() {
+    @discardableResult
+    func loadData() -> Task<Void, Never> {
         loading = true
         if let cache = provider.cachedPrayerSchedule {
             setPrayerData(schedule: cache)
         }
-        Task {
+        return Task {
             do {
                 let backgroundTask = BackgroundTask()
                 defer { backgroundTask.end() }
@@ -91,17 +95,18 @@ class PrayerTimesViewModel: ObservableObject {
             let backgroundTask = BackgroundTask()
             defer { backgroundTask.end() }
             var result = await updateNotifications(requestPermission: true)
-            if result == .timesUnavailable {
-                // The loaded schedule may just be out of date, so get a new one before showing an alert.
-                if let schedule = try? await provider.fetchPrayers(forceRefresh: true) {
-                    setPrayerData(schedule: schedule)
-                    WidgetCenter.shared.reloadAllTimelines()
-                }
+            // The loaded schedule may just be out of date, so get a new one before showing an alert.
+            if result == .timesUnavailable, let schedule = try? await provider.fetchPrayers(forceRefresh: true) {
+                setPrayerData(schedule: schedule)
+                WidgetCenter.shared.reloadAllTimelines()
                 result = await updateNotifications(requestPermission: true)
             }
-            notificationsDenied = result == .denied
-            notificationsFailed = result == .failed
-            notificationTimesUnavailable = result == .timesUnavailable
+            notificationAlert = switch result {
+            case .denied: .denied
+            case .failed: .failed
+            case .timesUnavailable: .timesUnavailable
+            case .success, .permissionUndecided: nil
+            }
         }
     }
 
