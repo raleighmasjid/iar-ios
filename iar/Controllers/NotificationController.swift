@@ -15,7 +15,7 @@ final class NotificationController {
 
     enum Result {
         case success, denied, failed
-        /// At least one enabled prayer has no upcoming times. Any other enabled prayers were scheduled.
+        /// At least one enabled prayer has no upcoming notifications. Any other enabled prayers were scheduled.
         case timesUnavailable
         /// Nothing was scheduled because the user hasn't been asked for permission yet.
         case permissionUndecided
@@ -43,7 +43,8 @@ final class NotificationController {
         let enabled = Prayer.allCases.filter { settings.isEnabled(for: $0) }
 
         // Leave enabled prayers alone even if they aren't in the schedule, since it may be incomplete.
-        let disabled = await center.pendingNotificationRequests().map(\.identifier).filter { identifier in
+        let pending = await center.pendingNotificationRequests()
+        let disabled = pending.map(\.identifier).filter { identifier in
             guard let prayer = PrayerNotification.prayer(for: identifier) else {
                 return enabled.isEmpty && identifier == PrayerNotification.reminderIdentifier
             }
@@ -62,9 +63,10 @@ final class NotificationController {
             return .failed
         }
 
-        let times = PrayerNotification.upcoming(prayerDays.flatMap(\.prayerTimes), enabled: enabled, now: Date())
+        let upcoming = PrayerNotification.upcoming(times: prayerDays.flatMap(\.prayerTimes), pending: pending,
+                                                   enabled: enabled, now: Date())
         var failed = false
-        for request in PrayerNotification.requests(for: times, notificationType: settings.type) {
+        for request in PrayerNotification.requests(for: upcoming, type: settings.type) {
             do {
                 // Replaces any pending request with the same identifier.
                 try await center.add(request)
@@ -74,8 +76,8 @@ final class NotificationController {
             }
         }
         if failed { return .failed }
-        let allHaveTimes = enabled.allSatisfy { prayer in times.contains { $0.prayer == prayer } }
-        return allHaveTimes ? .success : .timesUnavailable
+        let allAreScheduled = enabled.allSatisfy { prayer in upcoming.contains { $0.prayer == prayer } }
+        return allAreScheduled ? .success : .timesUnavailable
     }
 }
 

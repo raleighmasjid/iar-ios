@@ -89,29 +89,29 @@ struct PrayerNotificationTests {
 
     @Test func keepsEarliestPrayersWithinTheLimit() {
         let times = times(.fajr, days: 80)
-        let upcoming = PrayerNotification.upcoming(times.reversed(), enabled: [.fajr], now: now)
-        #expect(upcoming == Array(times.prefix(60)))
+        let upcoming = PrayerNotification.upcoming(times: times.reversed(), pending: [], enabled: [.fajr], now: now)
+        #expect(upcoming == times.prefix(60).map(PrayerNotification.init(time:)))
     }
 
     @Test func filtersByNotificationTimeAndEnabledPrayer() {
         let sunrise = PrayerTime(prayer: .shuruq, adhan: now.addingTimeInterval(1800), iqamah: nil)
         let fajr = PrayerTime(prayer: .fajr, adhan: now.addingTimeInterval(60), iqamah: nil)
         #expect(sunrise.notificationTime == now)
-        #expect(PrayerNotification.upcoming([sunrise, fajr], enabled: [.shuruq], now: now).isEmpty)
-        #expect(PrayerNotification.upcoming([fajr, sunrise], enabled: [.fajr, .shuruq],
-                                            now: now.addingTimeInterval(-1)) == [sunrise, fajr])
+        #expect(PrayerNotification.upcoming(times: [sunrise, fajr], pending: [], enabled: [.shuruq], now: now).isEmpty)
+        #expect(PrayerNotification.upcoming(times: [fajr, sunrise], pending: [], enabled: [.fajr, .shuruq],
+                                            now: now.addingTimeInterval(-1)).map(\.prayer) == [.shuruq, .fajr])
     }
 
     @Test func reminderFollowsLastPrayer() throws {
         let times = times(.shuruq, days: 3)
-        let requests = PrayerNotification.requests(for: times, notificationType: .silent)
+        let requests = PrayerNotification.requests(for: times.map(PrayerNotification.init(time:)), type: .silent)
         #expect(requests.count == 4)
         let reminder = try #require(requests.last)
         #expect(reminder.identifier == PrayerNotification.reminderIdentifier)
         #expect(reminder.content.sound == nil)
         let trigger = try #require(reminder.trigger as? UNCalendarNotificationTrigger)
         #expect(trigger.dateComponents.date == times[2].notificationTime.addingTimeInterval(900))
-        #expect(PrayerNotification.requests(for: [], notificationType: .silent).isEmpty)
+        #expect(PrayerNotification.requests(for: [], type: .silent).isEmpty)
     }
 
     @Test func recognizesOnlyPrayerIdentifiers() {

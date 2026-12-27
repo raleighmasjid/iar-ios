@@ -25,8 +25,8 @@ final class ScheduleRefreshTests {
     private lazy var viewModel = PrayerTimesViewModel(provider: provider, notificationSettings: settings,
                                                       notificationController: controller)
 
-    private let todayOnly = PrayerSchedule.starting(hoursAgo: 6, days: 1)
     private let throughTomorrow = PrayerSchedule.starting(hoursAgo: 6, days: 2)
+    private lazy var todayOnly = PrayerSchedule(prayerDays: [throughTomorrow.prayerDays[0]], fridaySchedule: [])
 
     init() throws {
         FakeServer.requests = []
@@ -119,6 +119,22 @@ final class ScheduleRefreshTests {
         #expect(center.prayers == ["Fajr", "Isha", "Isha"])
     }
 
+    @Test func failedFetchDoesNotWarnIfAnotherLoadAddedTheTimes() async throws {
+        settings.setEnabled(true, for: .fajr)
+        let load = viewModel.loadData()
+        let loadRequest = try await request(0)
+        let update = viewModel.scheduleNotificationsForUser()
+        let updateRequest = try await request(1)
+
+        try loadRequest.respond(with: throughTomorrow)
+        await load.value
+        #expect(center.prayers == ["Fajr"])
+
+        updateRequest.fail()
+        await update.value
+        #expect(viewModel.notificationAlert == nil)
+    }
+
     // MARK: Pending notifications
 
     @Test func changesOnlyPrayerNotifications() async throws {
@@ -140,11 +156,26 @@ final class ScheduleRefreshTests {
         #expect(Array(center.requests.keys) == [other])
     }
 
-    @Test func incompleteScheduleKeepsEnabledPrayers() async {
+    @Test func incompleteScheduleKeepsEnabledPrayers() async throws {
         settings.setEnabled(true, for: .fajr)
+        settings.setEnabled(true, for: .isha)
         #expect(await schedule(throughTomorrow) == .success)
-        #expect(await schedule(todayOnly) == .timesUnavailable)
+        #expect(center.prayers == ["Fajr", "Isha", "Isha"])
+        #expect(center.requests.values.allSatisfy { $0.content.sound != nil })
+        let dates = center.dates
+
+        // The kept notifications and the reminder use the new sound, at the same times as before.
+        settings.type = .silent
+        #expect(await schedule(todayOnly) == .success)
+        #expect(center.dates == dates)
+        #expect(center.requests.values.allSatisfy { $0.content.sound == nil })
+
+        // With Isha off, tomorrow's Fajr is the last one, so the reminder follows it.
+        settings.setEnabled(false, for: .isha)
+        #expect(await schedule(todayOnly) == .success)
         #expect(center.prayers == ["Fajr"])
+        let fajr = try #require(center.dates.first { $0.key != PrayerNotification.reminderIdentifier })
+        #expect(center.dates[PrayerNotification.reminderIdentifier] == fajr.value.addingTimeInterval(15 * 60))
 
         settings.setEnabled(false, for: .fajr)
         #expect(await schedule(todayOnly) == .success)
@@ -359,6 +390,11 @@ private final class FakeNotificationCenter: PendingNotificationCenter {
     var prayers: [String] {
         let names = Set(Prayer.allCases.map(\.title))
         return requests.values.map(\.content.body).filter(names.contains).sorted()
+    }
+
+    /// When each request will be delivered, by identifier.
+    var dates: [String: Date] {
+        requests.compactMapValues { ($0.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() }
     }
 
     func authorizationStatus() async -> UNAuthorizationStatus { authorization }

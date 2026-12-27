@@ -90,15 +90,19 @@ class PrayerTimesViewModel: ObservableObject {
     }
     
     /// Schedules notifications, asking for permission if needed and showing an alert if something goes wrong.
-    func scheduleNotificationsForUser() {
+    @discardableResult
+    func scheduleNotificationsForUser() -> Task<Void, Never> {
         Task {
             let backgroundTask = BackgroundTask()
             defer { backgroundTask.end() }
             var result = await updateNotifications(requestPermission: true)
             // The loaded schedule may just be out of date, so get a new one before showing an alert.
-            if result == .timesUnavailable, let schedule = try? await provider.fetchPrayers(forceRefresh: true) {
-                setPrayerData(schedule: schedule)
-                WidgetCenter.shared.reloadAllTimelines()
+            if result == .timesUnavailable {
+                if let schedule = try? await provider.fetchPrayers(forceRefresh: true) {
+                    setPrayerData(schedule: schedule)
+                    WidgetCenter.shared.reloadAllTimelines()
+                }
+                // Even if the fetch failed, another load may have added the missing times in the meantime.
                 result = await updateNotifications(requestPermission: true)
             }
             notificationAlert = switch result {
