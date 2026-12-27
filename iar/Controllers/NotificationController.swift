@@ -42,15 +42,18 @@ final class NotificationController {
     private func update(prayerDays: [PrayerDay], settings: NotificationSettings, requestPermission: Bool) async -> Result {
         let enabled = Prayer.allCases.filter { settings.isEnabled(for: $0) }
 
-        // Leave enabled prayers alone even if they aren't in the schedule, since it may be incomplete.
         let pending = await center.pendingNotificationRequests()
-        let disabled = pending.map(\.identifier).filter { identifier in
-            guard let prayer = PrayerNotification.prayer(for: identifier) else {
-                return enabled.isEmpty && identifier == PrayerNotification.reminderIdentifier
-            }
-            return !enabled.contains(prayer)
+        let upcoming = PrayerNotification.upcoming(times: prayerDays.flatMap(\.prayerTimes), pending: pending,
+                                                   enabled: enabled, now: Date())
+        let requests = PrayerNotification.requests(for: upcoming, type: settings.type)
+
+        // Remove the app's other prayer notifications, such as those for prayers that were turned off.
+        let current = Set(requests.map(\.identifier))
+        let outdated = pending.map(\.identifier).filter { identifier in
+            let isOwned = identifier == PrayerNotification.reminderIdentifier || PrayerNotification.prayer(for: identifier) != nil
+            return isOwned && !current.contains(identifier)
         }
-        center.removePendingNotificationRequests(withIdentifiers: disabled)
+        center.removePendingNotificationRequests(withIdentifiers: outdated)
         guard !enabled.isEmpty else { return .success }
 
         if !requestPermission, await center.authorizationStatus() == .notDetermined {
@@ -63,10 +66,8 @@ final class NotificationController {
             return .failed
         }
 
-        let upcoming = PrayerNotification.upcoming(times: prayerDays.flatMap(\.prayerTimes), pending: pending,
-                                                   enabled: enabled, now: Date())
         var failed = false
-        for request in PrayerNotification.requests(for: upcoming, type: settings.type) {
+        for request in requests {
             do {
                 // Replaces any pending request with the same identifier.
                 try await center.add(request)

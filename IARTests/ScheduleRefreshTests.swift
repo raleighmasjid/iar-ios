@@ -182,6 +182,30 @@ final class ScheduleRefreshTests {
         #expect(center.requests.isEmpty)
     }
 
+    @Test func removesANotificationWhoseCorrectedTimeHasPassed() async throws {
+        settings.setEnabled(true, for: .asr)
+        // Today's Asr is in 36 seconds, then corrected to 36 seconds ago.
+        #expect(await schedule(.starting(hoursAgo: 5.99, days: 2)) == .success)
+        #expect(center.prayers == ["Asr", "Asr"])
+
+        #expect(await schedule(.starting(hoursAgo: 6.01, days: 2)) == .success)
+        #expect(center.prayers == ["Asr"])
+        let asr = try #require(center.dates.first { $0.key != PrayerNotification.reminderIdentifier })
+        #expect(asr.value > Date().addingTimeInterval(23 * 3600))
+        #expect(center.dates[PrayerNotification.reminderIdentifier] == asr.value.addingTimeInterval(15 * 60))
+    }
+
+    @Test func removesTheReminderWithTheLastScheduledPrayer() async {
+        settings.setEnabled(true, for: .fajr)
+        settings.setEnabled(true, for: .isha)
+        #expect(await schedule(todayOnly) == .timesUnavailable)
+        #expect(center.prayers == ["Isha"])
+
+        settings.setEnabled(false, for: .isha)
+        #expect(await schedule(todayOnly) == .timesUnavailable)
+        #expect(center.requests.isEmpty)
+    }
+
     @Test func reportsNotificationsThatCannotBeAdded() async {
         center.addError = CocoaError(.featureUnsupported)
         settings.setEnabled(true, for: .isha)
