@@ -224,6 +224,15 @@ final class ScheduleRefreshTests {
         #expect(await schedule(todayOnly, requestPermission: true) == .failed)
     }
 
+    @Test func reportsAPrayerThatPassesDuringThePermissionPrompt() async {
+        settings.setEnabled(true, for: .asr)
+        center.authorization = .notDetermined
+        center.permissionDelay = .seconds(1.5)
+        // Asr is in one second.
+        let schedule = PrayerSchedule.starting(hoursAgo: 6 - 1.0 / 3600, days: 1)
+        #expect(await self.schedule(schedule, requestPermission: true) == .timesUnavailable)
+    }
+
     // MARK: Out-of-order responses
 
     @Test func olderResponseDoesNotReplaceANewerSchedule() async throws {
@@ -399,6 +408,7 @@ private final class FakeNotificationCenter: PendingNotificationCenter {
     var authorization = UNAuthorizationStatus.authorized
     /// The answer when the user is asked for permission.
     var permission: Result<Bool, Error> = .success(true)
+    var permissionDelay = Duration.zero
 
     /// While blocked, asking for pending notifications doesn't return.
     var isBlocked = false
@@ -422,7 +432,10 @@ private final class FakeNotificationCenter: PendingNotificationCenter {
     }
 
     func authorizationStatus() async -> UNAuthorizationStatus { authorization }
-    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool { try permission.get() }
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool {
+        try await Task.sleep(for: permissionDelay)
+        return try permission.get()
+    }
     func pendingNotificationRequests() async -> [UNNotificationRequest] {
         if isBlocked { await withCheckedContinuation { waiting.append($0) } }
         return Array(requests.values)

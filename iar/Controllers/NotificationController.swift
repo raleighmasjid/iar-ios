@@ -77,7 +77,9 @@ final class NotificationController {
             }
         }
         if failed { return .failed }
-        let allAreScheduled = enabled.allSatisfy { prayer in upcoming.contains { $0.prayer == prayer } }
+        // Check the time again, since a prayer can pass while the permission prompt is open.
+        let now = Date()
+        let allAreScheduled = enabled.allSatisfy { prayer in upcoming.contains { $0.prayer == prayer && $0.date > now } }
         return allAreScheduled ? .success : .timesUnavailable
     }
 }
