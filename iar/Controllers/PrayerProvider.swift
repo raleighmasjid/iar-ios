@@ -9,23 +9,43 @@ import Foundation
 import Combine
 
 protocol PrayerProvider: AnyObject {
+    /// A saved schedule that still has upcoming prayers.
     var cachedPrayerSchedule: PrayerSchedule? { get }
-    /// Fetches the schedule, or throws if it's unavailable. Use `fetchWithFallback()` to fall back to the cache.
-    func fetchPrayers() async throws -> PrayerSchedule
+    /// Returns the cached schedule if it's recent, otherwise fetches it. `forceRefresh` always fetches.
+    /// Throws if the fetch fails. Use `fetchWithFallback()` to fall back to an older cache.
+    func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule
 }
 
 class NetworkPrayerProvider: PrayerProvider {
-    let session = URLSession.shared
+    private let session: URLSession
 
-    @StoredDefault(key: .prayerScheduleCache, defaultValue: nil)
-    private(set) var cachedPrayerSchedule: PrayerSchedule?
+    // The app and widget are separate processes, so each saves only to its own cache and reads both.
+    // If they shared one, either could overwrite a newer schedule that the other had just saved.
+    @StoredDefault private var appSchedule: PrayerSchedule?
+    @StoredDefault private var widgetSchedule: PrayerSchedule?
+    private let isWidget: Bool
+
+    init(isWidget: Bool = false, session: URLSession = .shared, cacheStore: UserDefaults = .appGroup) {
+        self.isWidget = isWidget
+        self.session = session
+        _appSchedule = StoredDefault(key: .prayerScheduleCache, defaultValue: nil, store: cacheStore)
+        _widgetSchedule = StoredDefault(key: .widgetPrayerScheduleCache, defaultValue: nil, store: cacheStore)
+    }
+
+    /// The most recent schedule saved by the app or the widget that still has upcoming prayers.
+    var cachedPrayerSchedule: PrayerSchedule? {
+        [appSchedule, widgetSchedule].compactMap { $0 }
+            .filter(\.hasUpcomingPrayers)
+            .max { ($0.cacheDate ?? .distantPast) < ($1.cacheDate ?? .distantPast) }
+    }
 
     @MainActor
-    func fetchPrayers() async throws -> PrayerSchedule {
-        if let cache = cachedPrayerSchedule, cache.isValidCache, cache.hasUpcomingPrayers {
+    func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule {
+        if !forceRefresh, let cache = cachedPrayerSchedule, cache.isValidCache() {
             return cache
         }
 
+        let started = Date()
         let (data, response) = try await session.data(from: "https://raleighmasjid.org/API/app/prayer-schedule/")
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw URLError(.badServerResponse)
@@ -34,8 +54,16 @@ class NetworkPrayerProvider: PrayerProvider {
         decoder.dateDecodingStrategy = .iso8601
         var schedule = try decoder.decode(PrayerSchedule.self, from: data)
         guard schedule.hasUpcomingPrayers else { throw URLError(.cannotParseResponse) }
-        schedule.cacheDate = Date()
-        cachedPrayerSchedule = schedule
+        // Requests can finish out of order, so keep the schedule from one that started after this one.
+        if let cache = cachedPrayerSchedule, cache.isValidCache(), let cacheDate = cache.cacheDate, cacheDate > started {
+            return cache
+        }
+        schedule.cacheDate = started
+        if isWidget {
+            widgetSchedule = schedule
+        } else {
+            appSchedule = schedule
+        }
         return schedule
     }
 }
@@ -44,11 +72,9 @@ extension PrayerProvider {
     @MainActor
     func fetchWithFallback() async throws -> PrayerSchedule {
         do {
-            return try await fetchPrayers()
+            return try await fetchPrayers(forceRefresh: false)
         } catch {
-            guard !Task.isCancelled, let cache = cachedPrayerSchedule, cache.hasUpcomingPrayers else {
-                throw error
-            }
+            guard let cache = cachedPrayerSchedule else { throw error }
             return cache
         }
     }

@@ -82,6 +82,11 @@ struct PrayerTimelineEntry: TimelineEntry {
         return entries.filter { $0.nextPrayer.adhan > Date() }
     }
     
+    static func timeline(prayerSchedule: PrayerSchedule) -> Timeline<PrayerTimelineEntry> {
+        let policy: TimelineReloadPolicy = prayerSchedule.widgetRetryDate().map { .after($0) } ?? .atEnd
+        return Timeline(entries: entries(prayerSchedule: prayerSchedule), policy: policy)
+    }
+
     static func snapshot(prayerSchedule: PrayerSchedule) -> PrayerTimelineEntry {
         entries(prayerSchedule: prayerSchedule).first ?? placeholder()
     }

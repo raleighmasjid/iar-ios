@@ -169,7 +169,7 @@ class MockProvider: PrayerProvider, NewsProvider {
     var cachedPrayerSchedule: PrayerSchedule? = MockProvider.mockPrayerSchedule
     
     @MainActor
-    func fetchPrayers() async throws -> PrayerSchedule {
+    func fetchPrayers(forceRefresh: Bool) async throws -> PrayerSchedule {
         return MockProvider.mockPrayerSchedule
     }
 }

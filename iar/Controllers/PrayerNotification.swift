@@ -8,95 +8,80 @@
 import Foundation
 import UserNotifications
 
-/// Builds the app's prayer notification requests and recognizes them among all pending requests.
-enum PrayerNotification {
-    static let pendingLimit = 64
+/// A notification for one prayer time. Builds the app's requests and recognizes them among all pending requests.
+struct PrayerNotification: Equatable {
+    /// iOS allows 64 pending notifications per app. This leaves room for the reminder and any from Firebase.
+    static let limit = 60
     static let reminderIdentifier = "prayer-schedule-refresh"
-    private static let soundKey = "adhanSound"
 
-    /// The earliest enabled prayers that fit in the pending limit, leaving room for the reminder
-    /// and for `reserved` requests that belong to other sources.
-    static func upcoming(_ times: [PrayerTime], enabled: [Prayer], now: Date, reserved: Int) -> [PrayerTime] {
-        var seen = Set<String>()
-        return Array(times.filter { enabled.contains($0.prayer) && $0.notificationTime > now }
-            .sorted(comparingKeyPath: \.notificationTime)
-            .filter { seen.insert($0.notificationIdentifier).inserted }
-            .prefix(max(0, pendingLimit - reserved - 1)))
+    let identifier: String
+    let prayer: Prayer
+    let date: Date
+
+    /// The earliest notifications for enabled prayers, up to the limit. The schedule may be incomplete,
+    /// so this includes pending notifications for times that aren't in it.
+    static func upcoming(times: [PrayerTime], pending: [UNNotificationRequest], enabled: [Prayer],
+                         now: Date) -> [PrayerNotification] {
+        let scheduled = times.map(PrayerNotification.init(time:))
+        let identifiers = Set(scheduled.map(\.identifier))
+        let kept = pending.compactMap(PrayerNotification.init(request:)).filter { !identifiers.contains($0.identifier) }
+        return Array((scheduled + kept)
+            .filter { enabled.contains($0.prayer) && $0.date > now }
+            .sorted(comparingKeyPath: \.date)
+            .prefix(limit))
     }
 
-    /// A request for each prayer time, followed by a reminder to open the app once they run out.
-    static func requests(for times: [PrayerTime], notificationType: NotificationType) -> [UNNotificationRequest] {
-        guard let last = times.last else { return [] }
-        let reminder = UNNotificationRequest(
-            identifier: reminderIdentifier,
-            content: content(body: String(localized: "Open IAR to keep receiving prayer time notifications."),
-                             notificationType: notificationType),
-            trigger: trigger(at: last.notificationTime.addingTimeInterval(15 * 60))
-        )
-        return times.map { request(for: $0, notificationType: notificationType) } + [reminder]
+    /// A request for each notification, followed by a reminder to open the app once they run out.
+    static func requests(for notifications: [PrayerNotification], type: NotificationType) -> [UNNotificationRequest] {
+        guard let last = notifications.last else { return [] }
+        let defaultSound: UNNotificationSound? = type == .silent ? nil : .default
+
+        let prayers = notifications.map { notification in
+            let isShuruq = notification.prayer == .shuruq
+            return request(identifier: notification.identifier,
+                           body: isShuruq ? "Shuruq is in 30 minutes" : notification.prayer.title,
+                           sound: isShuruq ? defaultSound : type.notificationSound,
+                           interruptionLevel: .timeSensitive,
+                           date: notification.date)
+        }
+        let reminder = request(identifier: reminderIdentifier,
+                               body: String(localized: "Open IAR to keep receiving prayer time notifications."),
+                               sound: defaultSound,
+                               interruptionLevel: .active,
+                               date: last.date.addingTimeInterval(15 * 60))
+        return prayers + [reminder]
     }
 
-    static func isOwned(_ request: UNNotificationRequest) -> Bool {
-        request.identifier == reminderIdentifier || prayer(for: request) != nil
-    }
-
-    static func prayer(for request: UNNotificationRequest) -> Prayer? {
-        if let prayer = prayer(for: request.identifier) { return prayer }
-        // Releases before date-based identifiers scheduled prayers under random UUIDs. Other sources,
-        // such as Firebase, can also use UUIDs, so only claim requests with a prayer notification's content.
-        guard UUID(uuidString: request.identifier) != nil,
-              request.trigger is UNCalendarNotificationTrigger,
-              request.content.title.isEmpty else { return nil }
-        return Prayer.allCases.first { body(for: $0) == request.content.body }
-    }
-
-    /// Parses `PrayerTime.notificationIdentifier`, whose format is shared with requests from earlier releases.
+    /// The prayer that a request from this app is for. Reads the format of `PrayerTime.notificationIdentifier`.
     static func prayer(for identifier: String) -> Prayer? {
         let parts = identifier.split(separator: "-")
         guard parts.count == 4, parts.prefix(3).allSatisfy({ Int($0) != nil }) else { return nil }
         return Prayer.allCases.first { $0.title == parts[3] }
     }
 
-    static func matches(_ old: UNNotificationRequest, _ new: UNNotificationRequest) -> Bool {
-        old.identifier == new.identifier &&
-        old.trigger?.nextFireDate == new.trigger?.nextFireDate &&
-        old.content.body == new.content.body &&
-        old.content.userInfo[soundKey] as? String == new.content.userInfo[soundKey] as? String
-    }
-
-    private static func request(for prayerTime: PrayerTime, notificationType: NotificationType) -> UNNotificationRequest {
-        let content = content(body: body(for: prayerTime.prayer), notificationType: notificationType)
-        if prayerTime.prayer != .shuruq {
-            content.sound = notificationType.notificationSound
-        }
-        content.interruptionLevel = .timeSensitive
-        return UNNotificationRequest(identifier: prayerTime.notificationIdentifier, content: content,
-                                     trigger: trigger(at: prayerTime.notificationTime))
-    }
-
-    private static func body(for prayer: Prayer) -> String {
-        prayer == .shuruq ? "Shuruq is in 30 minutes" : prayer.title
-    }
-
-    private static func content(body: String, notificationType: NotificationType) -> UNMutableNotificationContent {
+    private static func request(identifier: String, body: String, sound: UNNotificationSound?,
+                                interruptionLevel: UNNotificationInterruptionLevel, date: Date) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.body = body
-        content.sound = notificationType == .silent ? nil : .default
-        content.userInfo = [soundKey: notificationType.rawValue]
-        return content
-    }
-
-    private static func trigger(at date: Date) -> UNCalendarNotificationTrigger {
+        content.sound = sound
+        content.interruptionLevel = interruptionLevel
         let components = Calendar.zonedCalendar.dateComponents(
             [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second], from: date
         )
-        return UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        return UNNotificationRequest(identifier: identifier, content: content,
+                                     trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false))
     }
 }
 
-extension UNNotificationTrigger {
-    /// Nil once a calendar trigger's time has passed.
-    var nextFireDate: Date? {
-        (self as? UNCalendarNotificationTrigger)?.nextTriggerDate()
+extension PrayerNotification {
+    init(time: PrayerTime) {
+        self.init(identifier: time.notificationIdentifier, prayer: time.prayer, date: time.notificationTime)
+    }
+
+    /// Reads back a pending request, or returns `nil` if it isn't for a prayer.
+    init?(request: UNNotificationRequest) {
+        guard let prayer = Self.prayer(for: request.identifier),
+              let date = (request.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() else { return nil }
+        self.init(identifier: request.identifier, prayer: prayer, date: date)
     }
 }

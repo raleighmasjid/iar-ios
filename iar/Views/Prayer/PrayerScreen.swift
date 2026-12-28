@@ -155,17 +155,19 @@ struct PrayerScreen: View {
                                           action: { viewModel.loadData() }),
                   secondaryButton: .cancel(Text("Dismiss")))
         }
-        .alert("Prayer notifications are blocked", isPresented: $viewModel.notificationsDenied) {
-            Button("Open Settings") { openURL(UIApplication.appSettingsURL) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Allow notifications in Settings to receive your selected prayer reminders.")
-        }
-        .alert("Unable to schedule notifications", isPresented: $viewModel.notificationsFailed) {
-            Button("Retry") { viewModel.retryNotifications() }
+        .alert(viewModel.notificationAlert?.title ?? "",
+               isPresented: Binding(get: { viewModel.notificationAlert != nil },
+                                    set: { if !$0 { viewModel.notificationAlert = nil } }),
+               presenting: viewModel.notificationAlert) { alert in
+            switch alert {
+            case .denied:
+                Button("Open Settings") { openURL(UIApplication.appSettingsURL) }
+            case .failed, .timesUnavailable:
+                Button("Retry") { viewModel.scheduleNotificationsForUser() }
+            }
             Button("Dismiss", role: .cancel) {}
-        } message: {
-            Text("Some of your prayer reminders may not be delivered.")
+        } message: { alert in
+            Text(alert.message)
         }
         .overlay(alignment: .top) {
             stickyHeader
@@ -173,6 +175,27 @@ struct PrayerScreen: View {
             CGRect(x: 0, y: proxy.safeAreaInsets.top, width: proxy.size.width, height: proxy.size.height)
         } action: { newValue in
             contentArea = newValue
+        }
+    }
+}
+
+private extension NotificationAlert {
+    var title: LocalizedStringKey {
+        switch self {
+        case .denied: "Prayer notifications are blocked"
+        case .failed: "Unable to schedule notifications"
+        case .timesUnavailable: "Prayer times unavailable"
+        }
+    }
+
+    var message: LocalizedStringKey {
+        switch self {
+        case .denied:
+            "Allow notifications in Settings to receive your selected prayer reminders."
+        case .failed:
+            "Some of your prayer reminders may not be delivered."
+        case .timesUnavailable:
+            "Some of your prayer reminders can't be scheduled until new prayer times are loaded. Check your connection and try again."
         }
     }
 }

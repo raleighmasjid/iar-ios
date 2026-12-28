@@ -12,87 +12,89 @@ import UserNotifications
 @MainActor
 final class NotificationController {
     static let shared = NotificationController()
-    private let center = UNUserNotificationCenter.current()
-    private var previous: Task<Result, Never>?
 
     enum Result {
         case success, denied, failed
-        /// Nothing was scheduled because prayer times or permission aren't available yet, or the update was cancelled.
-        case skipped
+        /// At least one enabled prayer has no upcoming notifications. Any other enabled prayers were scheduled.
+        case timesUnavailable
+        /// Nothing was scheduled because the user hasn't been asked for permission yet.
+        case permissionUndecided
     }
 
-    private init() {}
+    private let center: PendingNotificationCenter
+    private var lastUpdate: Task<Result, Never>?
 
-    func scheduleNotifications(prayerDays: [PrayerDay], requestPermission: Bool = false) async -> Result {
-        // Serialize entire updates, including suspension points in notification center calls.
-        let predecessor = previous
-        let task = Task {
-            _ = await predecessor?.value
-            return await reconcile(prayerDays: prayerDays, requestPermission: requestPermission)
-        }
-        previous = task
-        return await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
+    init(center: PendingNotificationCenter = UNUserNotificationCenter.current()) {
+        self.center = center
     }
 
-    private func reconcile(prayerDays: [PrayerDay], requestPermission: Bool) async -> Result {
-        guard !Task.isCancelled else { return .skipped }
-        let settings = NotificationSettings()
+    /// Updates run one at a time, in the order they were requested.
+    func scheduleNotifications(prayerDays: [PrayerDay], settings: NotificationSettings,
+                               requestPermission: Bool = false) async -> Result {
+        let update = Task { [lastUpdate] in
+            _ = await lastUpdate?.value
+            return await self.update(prayerDays: prayerDays, settings: settings, requestPermission: requestPermission)
+        }
+        lastUpdate = update
+        return await update.value
+    }
+
+    private func update(prayerDays: [PrayerDay], settings: NotificationSettings, requestPermission: Bool) async -> Result {
         let enabled = Prayer.allCases.filter { settings.isEnabled(for: $0) }
+
         let pending = await center.pendingNotificationRequests()
-        let owned = pending.filter(PrayerNotification.isOwned)
-        let disabled = owned.filter { request in
-            guard let prayer = PrayerNotification.prayer(for: request) else { return enabled.isEmpty }
-            return !enabled.contains(prayer)
+        let upcoming = PrayerNotification.upcoming(times: prayerDays.flatMap(\.prayerTimes), pending: pending,
+                                                   enabled: enabled, now: Date())
+        let requests = PrayerNotification.requests(for: upcoming, type: settings.type)
+
+        // Remove the app's other prayer notifications, such as those for prayers that were turned off.
+        let current = Set(requests.map(\.identifier))
+        let outdated = pending.map(\.identifier).filter { identifier in
+            let isOwned = identifier == PrayerNotification.reminderIdentifier || PrayerNotification.prayer(for: identifier) != nil
+            return isOwned && !current.contains(identifier)
         }
-        center.removePendingNotificationRequests(withIdentifiers: disabled.map(\.identifier))
+        center.removePendingNotificationRequests(withIdentifiers: outdated)
         guard !enabled.isEmpty else { return .success }
 
-        if let failure = await authorizationFailure(requestPermission: requestPermission) { return failure }
+        if !requestPermission, await center.authorizationStatus() == .notDetermined {
+            return .permissionUndecided
+        }
+        do {
+            // Only prompts the first time. After that, it returns the user's earlier choice.
+            guard try await center.requestAuthorization(options: [.alert, .sound]) else { return .denied }
+        } catch {
+            return .failed
+        }
 
-        let times = PrayerNotification.upcoming(prayerDays.flatMap(\.prayerTimes), enabled: enabled,
-                                                now: Date(), reserved: pending.count - owned.count)
-        guard !times.isEmpty, !Task.isCancelled else { return .skipped }
-        let requests = PrayerNotification.requests(for: times, notificationType: settings.type)
-        let desired = Set(requests.map(\.identifier))
-        let existing = Dictionary(uniqueKeysWithValues: owned.map { ($0.identifier, $0) })
-        // Don't stop for cancellation from here on, since removals without their replacements leave gaps.
-        center.removePendingNotificationRequests(withIdentifiers: Array(Set(existing.keys).subtracting(desired)))
-
+        var failed = false
         for request in requests {
-            if let old = existing[request.identifier], PrayerNotification.matches(old, request) { continue }
             do {
+                // Replaces any pending request with the same identifier.
                 try await center.add(request)
             } catch {
                 NSLog("Error scheduling notification: \(error)")
+                failed = true
             }
         }
-        let actual = await center.pendingNotificationRequests()
-        let verified = requests.allSatisfy { request in
-            // A request whose time passed during this update has already been delivered.
-            request.trigger?.nextFireDate == nil || actual.contains { PrayerNotification.matches($0, request) }
-        }
-        if !verified { NSLog("Prayer notification verification failed") }
-        return verified ? .success : .failed
+        if failed { return .failed }
+        // Check the time again, since a prayer can pass while the permission prompt is open.
+        let now = Date()
+        let allAreScheduled = enabled.allSatisfy { prayer in upcoming.contains { $0.prayer == prayer && $0.date > now } }
+        return allAreScheduled ? .success : .timesUnavailable
     }
+}
 
-    /// Returns nil when notifications are allowed, or the result to report when they aren't.
-    private func authorizationFailure(requestPermission: Bool) async -> Result? {
-        switch await center.notificationSettings().authorizationStatus {
-        case .denied:
-            return .denied
-        case .notDetermined:
-            guard requestPermission else { return .skipped }
-            do {
-                return try await center.requestAuthorization(options: [.alert, .sound]) ? nil : .denied
-            } catch {
-                return .failed
-            }
-        default:
-            return nil
-        }
+/// The parts of `UNUserNotificationCenter` that scheduling uses, so tests can run without the system.
+protocol PendingNotificationCenter {
+    func authorizationStatus() async -> UNAuthorizationStatus
+    func requestAuthorization(options: UNAuthorizationOptions) async throws -> Bool
+    func pendingNotificationRequests() async -> [UNNotificationRequest]
+    func add(_ request: UNNotificationRequest) async throws
+    func removePendingNotificationRequests(withIdentifiers identifiers: [String])
+}
+
+extension UNUserNotificationCenter: PendingNotificationCenter {
+    func authorizationStatus() async -> UNAuthorizationStatus {
+        await notificationSettings().authorizationStatus
     }
 }

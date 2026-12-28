@@ -18,26 +18,33 @@ struct PrayerSchedule: Codable {
         case cacheDate = "cache_date"
     }
     
-    var isValidCache: Bool {
+    func isValidCache(at now: Date = Date()) -> Bool {
         guard let cacheTimestamp = cacheDate else {
             return false
         }
-        let cacheInterval = Date().timeIntervalSince(cacheTimestamp)
+        let cacheInterval = now.timeIntervalSince(cacheTimestamp)
         
-        // 5 minute cache lifetime
-        return cacheInterval < 5 * 60
+        // 5 minute cache lifetime. A negative interval means the device's clock was changed.
+        return (0..<5 * 60).contains(cacheInterval)
     }
 
     var hasUpcomingPrayers: Bool {
         let now = Date()
         return prayerDays.contains { $0.adhan.isha > now }
     }
+
+    /// When the widget should try to fetch again, or nil if this schedule is recent. An older one means the
+    /// last fetch failed. WidgetKit limits daily reloads, so retrying more than hourly could use them up.
+    func widgetRetryDate(now: Date = Date()) -> Date? {
+        guard !isValidCache(at: now), let lastPrayer = prayerDays.last?.adhan.isha else { return nil }
+        return min(now.addingTimeInterval(60 * 60), lastPrayer)
+    }
 }
 
 extension PrayerSchedule {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        prayerDays = try container.decode([PrayerDay].self, forKey: .prayerDays)
+        prayerDays = try container.decode([PrayerDay].self, forKey: .prayerDays).sorted { $0.date < $1.date }
         fridaySchedule = try container.decode([FridayEntry].self, forKey: .fridaySchedule).compactMap(\.prayer)
         cacheDate = try container.decodeIfPresent(Date.self, forKey: .cacheDate)
     }
